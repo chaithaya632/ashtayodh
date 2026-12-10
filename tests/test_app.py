@@ -56,6 +56,7 @@ def test_public_pages_and_8_events(client: TestClient):
     home = client.get("/")
     assert home.status_code == 200
     assert "ASHTAYODH" in home.text
+    assert "Event by 2023 AHS &amp; MLS at NRI College of Medical Lab Technology" in home.text
     assert "Cricket" in home.text
     assert "nav-tree-flyout" in home.text
     assert 'data-select-tab="rules-honor"' in home.text
