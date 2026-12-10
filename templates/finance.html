@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Finance &amp; Expenses — {{ festival_title }}{% endblock %}
+
+{% block content %}
+<div class="section-header-bar glass-panel">
+  <div>
+    <h2>Finance &amp; Expenses Ledger</h2>
+    <p class="section-sub">
+      Auto-calculated Total Budget, Spent &amp; Balance
+      ({% if finance_is_public %}Publicly Visible{% else %}Admin Private Mode{% endif %})
+    </p>
+  </div>
+  {% if admin %}
+  <a href="/admin?section=finance" class="btn btn-gold btn-sm">Manage Finance in Admin →</a>
+  {% endif %}
+</div>
+
+<div class="kpi-grid-3">
+  <div class="kpi-card glass-panel">
+    <div class="kpi-label">Total Allocated Budget</div>
+    <div class="kpi-value">₹ {{ "{:,.2f}".format(summary.total_budget) }}</div>
+  </div>
+  <div class="kpi-card glass-panel">
+    <div class="kpi-label">Total Spent</div>
+    <div class="kpi-value" style="color: var(--terracotta);">₹ {{ "{:,.2f}".format(summary.total_spent) }}</div>
+  </div>
+  <div class="kpi-card glass-panel">
+    <div class="kpi-label">Available Balance</div>
+    <div class="kpi-value">₹ {{ "{:,.2f}".format(summary.balance) }}</div>
+  </div>
+</div>
+
+<div class="glass-panel glass-table-wrap">
+  <table class="glass-table">
+    <thead>
+      <tr>
+        <th>Title</th>
+        <th>Type</th>
+        <th>Date</th>
+        <th>Notes</th>
+        <th>Amount (₹)</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for entry in summary.entries %}
+      <tr>
+        <td><strong>{{ entry.title }}</strong></td>
+        <td>
+          {% if entry.entry_type == "budget" %}
+          <span class="pill-badge pill-badge-gold">Budget</span>
+          {% else %}
+          <span class="pill-badge">Expense</span>
+          {% endif %}
+        </td>
+        <td>{{ entry.expense_date or "-" }}</td>
+        <td>{{ entry.note or "-" }}</td>
+        <td><strong>₹ {{ "{:,.2f}".format(entry.amount) }}</strong></td>
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="5">No finance entries recorded yet.</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

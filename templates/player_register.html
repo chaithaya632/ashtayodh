@@ -1,0 +1,241 @@
+{% extends "base.html" %}
+{% block title %}Player Event Registration — {{ festival_title }}{% endblock %}
+
+{% block content %}
+<div class="section-header-bar glass-panel">
+  <div>
+    <h2>Player Event Registration</h2>
+    <p class="section-sub">
+      {% if step == 1 %}
+      Step 1 of 2: Choose <strong>Boys</strong> or <strong>Girls</strong> category, then select your tournament event.
+      {% else %}
+      Step 2 of 2: Complete your {{ selected_gender|title if selected_gender else 'Boys / Girls' }} registration and upload your player photo.
+      {% endif %}
+    </p>
+  </div>
+  <div style="display:flex; gap:8px; flex-wrap:wrap;">
+    {% if step == 2 %}
+    <a href="/player/register{% if selected_gender %}?gender={{ selected_gender }}{% endif %}" class="btn btn-ghost btn-sm">← Change Event</a>
+    {% endif %}
+    <a href="/player/login" class="btn btn-maroon btn-sm">Player Login →</a>
+  </div>
+</div>
+
+{% if step == 1 %}
+<div class="glass-panel" style="padding:20px; margin-bottom:20px;">
+  <div class="gender-choice-row" role="group" aria-label="Select Boys or Girls Category">
+    <a href="/player/register?gender=boys" class="gender-choice-pill {% if selected_gender == 'boys' %}is-active{% endif %}">
+      Boys Registration (7 Events)
+    </a>
+    <a href="/player/register?gender=girls" class="gender-choice-pill {% if selected_gender == 'girls' %}is-active{% endif %}">
+      Girls Registration (7 Events)
+    </a>
+    {% if selected_gender %}
+    <a href="/player/register" class="btn btn-ghost btn-sm" style="align-self:center;">Show All 8 Events</a>
+    {% endif %}
+  </div>
+  {% if not selected_gender %}
+  <p class="section-sub" style="margin:0 0 14px;">
+    Click <strong>Boys Registration</strong> or <strong>Girls Registration</strong> above to see only events open for your category, or choose directly below:
+  </p>
+  {% endif %}
+  <div class="events-grid-8" style="margin-bottom:0;">
+    {% for ev in events %}
+      {% set sc = event_specs.get(ev.slug, {}) %}
+      {% set eg = event_genders.get(ev.slug, ('boys', 'girls')) %}
+      {% set target_gender = selected_gender if selected_gender in eg else (eg[0] if eg|length == 1 else '') %}
+      <a href="/player/register/{{ ev.slug }}{% if target_gender %}?gender={{ target_gender }}{% endif %}" class="event-card glass-panel-inner" style="text-decoration:none;">
+        <div>
+          <div class="event-card-top-row">
+            <span class="event-card-index">
+              {% if eg == ('boys',) %}Boys Only{% elif eg == ('girls',) %}Girls Only{% else %}Boys &amp; Girls{% endif %}
+            </span>
+            <span class="event-roman-numeral">{{ loop.index }}</span>
+          </div>
+          <h3>{{ ev.name }}</h3>
+          <p class="event-card-sub">{{ sc.get("primary_label", "Event Role") }}</p>
+          <p class="event-card-desc">{{ ev.subtitle }}</p>
+        </div>
+        <div class="event-card-footer">
+          <span>{{ sc.get("primary_options", [])|length }} Specs</span>
+          <span>{% if target_gender %}Register ({{ target_gender|title }}) →{% else %}Select Category →{% endif %}</span>
+        </div>
+      </a>
+    {% endfor %}
+  </div>
+</div>
+
+{% elif step == 2 and selected_event %}
+  {% if success_reg %}
+  <div class="glass-panel" style="max-width:680px; margin:16px auto; padding:26px;">
+    <span class="arena-kicker">REGISTRATION CONFIRMED</span>
+    <h2 class="panel-heading" style="margin-bottom:8px;">{{ selected_event.name }} — You Are Registered!</h2>
+    <div class="alert-banner">
+      <strong>{{ success_reg.full_name }} ({{ success_reg.roll_no }})</strong> is registered in the <strong>{{ success_reg.gender|title }} Division</strong> for <strong>{{ selected_event.name }}</strong> as <strong>{{ success_reg.player_spec }}</strong>.
+    </div>
+    <div class="glass-panel-inner" style="padding:16px; margin-bottom:18px; display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
+      {% if success_reg.photo_url %}
+      <img src="{{ success_reg.photo_url }}" alt="{{ success_reg.full_name }}" class="player-avatar player-avatar-lg" />
+      {% endif %}
+      <div style="flex:1; min-width:220px;">
+        <p style="margin:0 0 8px;"><strong>Year &amp; Department:</strong> {{ success_reg.year }} • {{ success_reg.department }}</p>
+        {% if success_reg.secondary_spec %}
+        <p style="margin:0 0 8px;"><strong>Note:</strong> {{ success_reg.secondary_spec }}</p>
+        {% endif %}
+        <p style="margin:0; font-size:13px; color:var(--maroon); font-weight:600;">
+          {% if has_team_password %}
+          Your Roll Number already has an active Player Login password from an assigned team. You can log in now.
+          {% else %}
+          Password Notice: Once the Admin adds you into a {{ selected_event.name }} team, the system will generate a random login password for your Roll Number ({{ success_reg.roll_no }}).
+          {% endif %}
+        </p>
+      </div>
+    </div>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <a href="/player/register" class="btn btn-gold">Register for Another Event</a>
+      <a href="/player/login" class="btn btn-maroon">Go to Player Login</a>
+      <a href="/" class="btn btn-ghost">Back to Home</a>
+    </div>
+  </div>
+  {% else %}
+  <div class="glass-panel" style="max-width:680px; margin:16px auto; padding:24px;">
+    <span class="arena-kicker">EVENT {{ selected_event.display_order }} • PLAYER ENTRY FORM</span>
+    <h3 class="panel-heading" style="margin-bottom:4px;">Register for {{ selected_event.name }}</h3>
+    <p class="section-sub" style="margin-bottom:16px;">{{ selected_event.subtitle }}</p>
+
+    {% if error %}
+    <div class="alert-banner">{{ error }}</div>
+    {% endif %}
+
+    <form method="post" action="/player/register/{{ selected_event.slug }}" enctype="multipart/form-data" class="form-grid">
+      <div class="form-field" style="grid-column:1 / -1;">
+        <label>Tournament Category (Boys / Girls) *</label>
+        {% if allowed_genders|length == 1 %}
+        <input type="hidden" name="gender" value="{{ allowed_genders[0] }}" />
+        <div class="pill-badge pill-badge-gold">{{ allowed_genders[0]|title }} Division Only (per Circular)</div>
+        {% else %}
+        <div class="gender-choice-row" style="margin-bottom:0;">
+          {% for g in allowed_genders %}
+          <label class="gender-choice-pill {% if form_data.get('gender', selected_gender) == g %}is-active{% endif %}">
+            <input
+              type="radio"
+              name="gender"
+              value="{{ g }}"
+              {% if form_data.get('gender', selected_gender) == g %}checked{% endif %}
+              required
+            />
+            <span>{{ g|title }} Category</span>
+          </label>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="form-field">
+        <label for="roll_no">College Roll Number *</label>
+        <input
+          id="roll_no"
+          name="roll_no"
+          type="text"
+          class="form-control"
+          value="{{ form_data.get('roll_no', '') }}"
+          placeholder="e.g. 23KP1A0501"
+          autocapitalize="characters"
+          required
+        />
+      </div>
+
+      <div class="form-field">
+        <label for="full_name">Full Name *</label>
+        <input
+          id="full_name"
+          name="full_name"
+          type="text"
+          class="form-control"
+          value="{{ form_data.get('full_name', '') }}"
+          placeholder="Enter student full name"
+          required
+        />
+      </div>
+
+      <div class="form-field">
+        <label for="year">Academic Year *</label>
+        <select id="year" name="year" class="form-control" required>
+          <option value="">-- Select Year --</option>
+          {% for yr in year_options %}
+          <option value="{{ yr }}" {% if form_data.get('year') == yr %}selected{% endif %}>{{ yr }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="form-field">
+        <label for="department">Department / Branch *</label>
+        <select id="department" name="department" class="form-control" required>
+          <option value="">-- Select Department --</option>
+          {% for dept in department_options %}
+          <option value="{{ dept }}" {% if form_data.get('department') == dept %}selected{% endif %}>{{ dept }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="form-field">
+        <label for="phone">Phone / Contact (Optional)</label>
+        <input
+          id="phone"
+          name="phone"
+          type="tel"
+          class="form-control"
+          value="{{ form_data.get('phone', '') }}"
+          placeholder="10-digit mobile number"
+        />
+      </div>
+
+      <div class="form-field">
+        <label for="player_spec">{{ spec_cfg.primary_label }} *</label>
+        <select id="player_spec" name="player_spec" class="form-control" required>
+          <option value="">-- Select {{ spec_cfg.primary_label }} --</option>
+          {% for opt in spec_cfg.primary_options %}
+          <option value="{{ opt }}" {% if form_data.get('player_spec') == opt %}selected{% endif %}>{{ opt }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="form-field" style="grid-column:1 / -1;">
+        <label for="secondary_spec">{{ spec_cfg.secondary_label }}</label>
+        <input
+          id="secondary_spec"
+          name="secondary_spec"
+          type="text"
+          class="form-control"
+          value="{{ form_data.get('secondary_spec', '') }}"
+          placeholder="{{ spec_cfg.secondary_placeholder }}"
+        />
+      </div>
+
+      <div class="form-field" style="grid-column:1 / -1;">
+        <label for="photo">Player Photo * (Shown on Team Details &amp; Stats)</label>
+        <div class="player-photo-upload-row">
+          <input
+            id="photo"
+            name="photo"
+            type="file"
+            accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+            class="form-control"
+            required
+          />
+          <div id="playerPhotoPreview" class="player-photo-preview" hidden>
+            <img id="playerPhotoPreviewImg" src="" alt="Selected player preview" class="player-avatar player-avatar-lg" />
+          </div>
+        </div>
+        <small style="font-size:11.5px; color:var(--espresso); opacity:0.85;">JPG, PNG, or WebP up to 5 MB.</small>
+      </div>
+
+      <div style="grid-column:1 / -1; display:flex; gap:10px; flex-wrap:wrap; margin-top:4px;">
+        <button type="submit" class="btn btn-gold">Submit {{ selected_event.name }} Registration</button>
+        <a href="/player/register" class="btn btn-ghost">Choose Different Event</a>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+{% endif %}
+{% endblock %}

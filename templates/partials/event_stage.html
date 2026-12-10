@@ -1,0 +1,173 @@
+<div class="arena-stage-header">
+  <div>
+    <span class="arena-kicker">TRANSPARENT KNOCKOUT TREE GRAPH • {{ (active_division or 'boys')|upper }} DIVISION (8 TEAMS)</span>
+    <h3>{{ event.name }} — {{ (active_division or 'boys')|title }} Bracket</h3>
+    <p>{{ event.subtitle }} — Click any team directly on the tree to view logos, player photos, details, stats &amp; PDF.</p>
+  </div>
+  <div class="arena-stage-actions">
+    {% if allowed_divisions and allowed_divisions|length > 1 %}
+    <div class="division-switch" role="group" aria-label="Category Division">
+      {% for div in allowed_divisions %}
+      <button
+        type="button"
+        data-load-event="{{ event.slug }}"
+        data-division="{{ div }}"
+        class="btn btn-sm {% if active_division == div %}btn-gold{% else %}btn-ghost{% endif %}"
+      >
+        {{ div|title }} Division
+      </button>
+      {% endfor %}
+    </div>
+    {% elif active_division %}
+    <span class="pill-badge">{{ active_division|title }} Only</span>
+    {% endif %}
+    <span class="pill-badge pill-badge-gold">{{ teams|length }} / 8 Teams</span>
+    {% if admin %}
+    <a href="/admin?section=fixtures&event_id={{ event.id }}&division={{ active_division or 'boys' }}" class="btn btn-gold btn-sm">Manage Fixtures</a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Unified Transparent Tree Graph + Attached Team Details Pane (All on the tree graph!) -->
+<div class="tree-unified-layout">
+  <div class="bracket-tree-wrap">
+    <div class="bracket-tree-grid">
+      <!-- Column 1: Round 1 (All 8 Teams) -->
+      <div class="bt-col">
+        <div class="bt-col-head">Round 1 (8 Teams)</div>
+        <div class="bt-pair-group">
+          {% for slot in ["R1_1", "R1_2"] %}
+            {% set m = by_slot.get(slot) %}
+            <div class="bt-match-card">
+              <div class="bt-match-meta"><span>{{ slot }}</span><span>{{ m.score if m and m.score else "Match" }}</span></div>
+              {% for tid in [m.team1_id if m else none, m.team2_id if m else none] %}
+                {% set t = teams_by_id.get(tid) if tid else none %}
+                <div class="bt-team-slot {% if m and tid and m.winner_id == tid %}is-winner{% endif %} {% if default_team and t and t.id == default_team.id %}is-active-team{% endif %}">
+                  {% if t %}
+                  <button type="button" class="bt-team-btn" data-team-id="{{ t.id }}" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ t.id }}/stats">
+                    <span style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
+                      {% if t.logo_url %}<img src="{{ t.logo_url }}" alt="" class="team-logo-xs" loading="lazy" />{% endif %}
+                      <span>{{ t.name }}</span>
+                    </span>
+                    <span class="bt-stats-pill">View ▸</span>
+                  </button>
+                  {% else %}
+                  <span class="bt-tbd">TBD</span>
+                  {% endif %}
+                </div>
+              {% endfor %}
+            </div>
+          {% endfor %}
+        </div>
+
+        <div class="bt-pair-group">
+          {% for slot in ["R1_3", "R1_4"] %}
+            {% set m = by_slot.get(slot) %}
+            <div class="bt-match-card">
+              <div class="bt-match-meta"><span>{{ slot }}</span><span>{{ m.score if m and m.score else "Match" }}</span></div>
+              {% for tid in [m.team1_id if m else none, m.team2_id if m else none] %}
+                {% set t = teams_by_id.get(tid) if tid else none %}
+                <div class="bt-team-slot {% if m and tid and m.winner_id == tid %}is-winner{% endif %} {% if default_team and t and t.id == default_team.id %}is-active-team{% endif %}">
+                  {% if t %}
+                  <button type="button" class="bt-team-btn" data-team-id="{{ t.id }}" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ t.id }}/stats">
+                    <span style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
+                      {% if t.logo_url %}<img src="{{ t.logo_url }}" alt="" class="team-logo-xs" loading="lazy" />{% endif %}
+                      <span>{{ t.name }}</span>
+                    </span>
+                    <span class="bt-stats-pill">View ▸</span>
+                  </button>
+                  {% else %}
+                  <span class="bt-tbd">TBD</span>
+                  {% endif %}
+                </div>
+              {% endfor %}
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Column 2: Semi-finals -->
+      <div class="bt-col bt-col-semi">
+        <div class="bt-col-head">Semi-Finals</div>
+        {% for slot in ["SF_1", "SF_2"] %}
+          {% set m = by_slot.get(slot) %}
+          <div class="bt-match-card bt-match-semi">
+            <div class="bt-match-meta"><span>{{ slot }}</span><span>{{ m.score if m and m.score else "Auto-Advance" }}</span></div>
+            {% for tid in [m.team1_id if m else none, m.team2_id if m else none] %}
+              {% set t = teams_by_id.get(tid) if tid else none %}
+              <div class="bt-team-slot {% if m and tid and m.winner_id == tid %}is-winner{% endif %} {% if default_team and t and t.id == default_team.id %}is-active-team{% endif %}">
+                {% if t %}
+                <button type="button" class="bt-team-btn" data-team-id="{{ t.id }}" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ t.id }}/stats">
+                  <span style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
+                    {% if t.logo_url %}<img src="{{ t.logo_url }}" alt="" class="team-logo-xs" loading="lazy" />{% endif %}
+                    <span>{{ t.name }}</span>
+                  </span>
+                  <span class="bt-stats-pill">Stats ▸</span>
+                </button>
+                {% else %}
+                <span class="bt-tbd">Winner Pending</span>
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        {% endfor %}
+      </div>
+
+      <!-- Column 3: Final -->
+      <div class="bt-col bt-col-final">
+        <div class="bt-col-head">Grand Final</div>
+        {% set fm = by_slot.get("FINAL") %}
+        <div class="bt-match-card bt-match-final">
+          <div class="bt-match-meta"><span>FINAL</span><span>{{ fm.score if fm and fm.score else "Title Bout" }}</span></div>
+          {% for tid in [fm.team1_id if fm else none, fm.team2_id if fm else none] %}
+            {% set t = teams_by_id.get(tid) if tid else none %}
+            <div class="bt-team-slot {% if fm and tid and fm.winner_id == tid %}is-winner{% endif %} {% if default_team and t and t.id == default_team.id %}is-active-team{% endif %}">
+              {% if t %}
+              <button type="button" class="bt-team-btn" data-team-id="{{ t.id }}" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ t.id }}/stats">
+                <span style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
+                  {% if t.logo_url %}<img src="{{ t.logo_url }}" alt="" class="team-logo-xs" loading="lazy" />{% endif %}
+                  <span>{{ t.name }}</span>
+                </span>
+                <span class="bt-stats-pill">Stats ▸</span>
+              </button>
+              {% else %}
+              <span class="bt-tbd">Finalist Pending</span>
+              {% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Column 4: Champion -->
+      <div class="bt-col bt-col-champ">
+        <div class="bt-col-head">Champion</div>
+        <div class="champion-box">
+          <div class="crown">♛</div>
+          {% if champion %}
+          <h4>{{ champion.name }}</h4>
+          <p>Captain: {{ champion.captain or "-" }}</p>
+          <button type="button" class="btn btn-gold btn-sm" data-team-id="{{ champion.id }}" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ champion.id }}/stats">
+            Inspect Champion
+          </button>
+          {% else %}
+          <h4>To Be Crowned</h4>
+          <p>Winner fills automatically after Final result.</p>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Attached Team Details & Stats Pane Directly on the Tree Graph -->
+  <aside id="arenaTeamInspector" class="tree-inspector-pane" aria-label="Selected Team Details and Statistics">
+    {% with
+      event=event,
+      team=default_team,
+      photos=default_photos,
+      extra=default_extra,
+      top_stats=top_stats
+    %}
+      {% include "partials/team_stats_modal.html" %}
+    {% endwith %}
+  </aside>
+</div>

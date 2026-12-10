@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Admin Login — {{ festival_title }}{% endblock %}
+
+{% block content %}
+<div class="glass-panel" style="max-width: 440px; margin: 36px auto; padding: 28px;">
+  <h2 class="panel-heading">Admin Portal Login</h2>
+  <p style="font-size: 13px; color: var(--espresso);">
+    Sign in to manage menu tabs, hero slides, finance ledger, 8 events, teams, brackets, and statistics.
+  </p>
+
+  {% if error %}
+  <div class="alert-banner">{{ error }}</div>
+  {% endif %}
+
+  <form method="post" action="/admin/login" style="display:flex; flex-direction:column; gap:14px;">
+    <div class="form-field">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" class="form-control" required autocomplete="username" />
+    </div>
+    <div class="form-field">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" class="form-control" required autocomplete="current-password" />
+    </div>
+    <button type="submit" class="btn btn-gold">Sign In</button>
+  </form>
+</div>
+{% endblock %}

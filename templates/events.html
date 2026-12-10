@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Events — {{ festival_title }}{% endblock %}
+
+{% block content %}
+<div class="section-header-bar glass-panel">
+  <div>
+    <h2>All 8 Events — {{ festival_title }}</h2>
+    <p class="section-sub">Each event hosts 8 teams and a 3-round knockout bracket (Round 1 → Semi-finals → Final).</p>
+  </div>
+  {% if admin %}
+  <a href="/admin?section=events" class="btn btn-gold btn-sm">Edit Events &amp; Teams →</a>
+  {% endif %}
+</div>
+
+<div class="events-grid-8">
+  {% for ev in events %}
+  {% set b = event_brackets.get(ev.slug) %}
+  <a href="/events/{{ ev.slug }}" class="event-card glass-panel">
+    <div>
+      <span class="event-card-index">Event {{ loop.index }}</span>
+      <h3>{{ ev.name }}</h3>
+      <p class="event-card-sub">{{ ev.subtitle }}</p>
+      <p class="event-card-desc">{{ ev.description }}</p>
+    </div>
+    <div class="event-card-footer">
+      <span>{% if b and b.allowed_divisions|length > 1 %}Boys &amp; Girls (8 Teams Each){% elif b and b.active_division == 'girls' %}Girls Division (8 Teams){% else %}Boys Division (8 Teams){% endif %}</span>
+      <span>Bracket &amp; Teams →</span>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% endblock %}

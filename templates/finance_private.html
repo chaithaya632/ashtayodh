@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Finance Restricted — {{ festival_title }}{% endblock %}
+
+{% block content %}
+<div class="glass-panel" style="padding: 36px; text-align: center; max-width: 600px; margin: 32px auto;">
+  <h2 class="panel-heading">Finance Ledger is Private</h2>
+  <p style="color: var(--espresso);">
+    The event administrator has temporarily restricted public access to the Finance &amp; Expenses ledger.
+  </p>
+  <div style="margin-top: 20px; display: flex; gap: 12px; justify-content: center;">
+    <a href="/" class="btn btn-ghost">← Back to Home</a>
+    <a href="/admin/login" class="btn btn-gold">Admin Login</a>
+  </div>
+</div>
+{% endblock %}

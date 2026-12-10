@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ tab.title }} — {{ festival_title }}{% endblock %}
+
+{% block content %}
+<div class="section-header-bar glass-panel">
+  <div>
+    <h2>{{ tab.title }}</h2>
+    <p class="section-sub">{{ festival_title }} • Custom Portal Section</p>
+  </div>
+  <a href="/" class="btn btn-ghost btn-sm">← Home</a>
+</div>
+
+<div class="glass-panel" style="padding: 28px; white-space: pre-line; font-size: 15px; color: var(--espresso);">
+  {{ tab.content or "Content for this tab has not been added yet." }}
+</div>
+{% endblock %}

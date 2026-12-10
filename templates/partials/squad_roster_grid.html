@@ -1,0 +1,24 @@
+<div class="squad-roster-grid">
+  {% for p in team.players %}
+  <div class="squad-player-card">
+    {% if p.photo_url %}
+    <img src="{{ p.photo_url }}" alt="{{ p.full_name }}" class="player-avatar player-avatar-lg" loading="lazy" />
+    {% else %}
+    <span class="player-avatar player-avatar-lg player-avatar-fallback" aria-hidden="true">{{ p.full_name[:1]|upper }}</span>
+    {% endif %}
+    <div style="min-width:0; flex:1;">
+      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+        <strong style="color:var(--maroon);">{{ p.full_name }}</strong>
+        {% if p.team_role == 'captain' %}
+        <em class="role-tag role-cap">Captain</em>
+        {% elif p.team_role == 'vice_captain' %}
+        <em class="role-tag role-vc">Vice-Captain</em>
+        {% endif %}
+      </div>
+      <div style="font-size:12px; font-weight:700; color:var(--terracotta); margin-top:2px;">{{ p.roll_no }}</div>
+      <div style="font-size:12px; color:var(--espresso); margin-top:2px;">{{ p.year }} • {{ p.department }}</div>
+      <div style="font-size:12px; color:var(--maroon); font-weight:600; margin-top:2px;">{{ p.player_spec }}</div>
+    </div>
+  </div>
+  {% endfor %}
+</div>

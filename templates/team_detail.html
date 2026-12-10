@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ team.name }} — {{ event.name }}{% endblock %}
+
+{% block content %}
+<div class="section-header-bar glass-panel">
+  <div style="display:flex; align-items:center; gap:12px;">
+    {% if team.logo_url %}
+    <img src="{{ team.logo_url }}" alt="{{ team.name }} logo" class="team-logo-md" />
+    {% endif %}
+    <div>
+      <h2>{{ team.name }}</h2>
+      <p class="section-sub">
+        {{ event.name }} ({{ team.division|title }} Division) • Captain: {{ team.captain or "TBD" }}
+        {% if team.vice_captain %}• Vice-Captain: {{ team.vice_captain }}{% endif %}
+      </p>
+    </div>
+  </div>
+  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+    <a href="/events/{{ event.slug }}?division={{ team.division }}" class="btn btn-ghost btn-sm">← Back to {{ event.name }}</a>
+    <a href="/events/{{ event.slug }}/teams/{{ team.id }}/stats" class="btn btn-gold btn-sm">
+      {% if is_semifinalist %}Semi-Final Stats &amp; PDF →{% else %}View Stats &amp; PDF →{% endif %}
+    </a>
+  </div>
+</div>
+
+<div class="glass-panel" style="padding: 24px; margin-bottom: 22px;">
+  <h3 class="panel-heading">Team Profile</h3>
+  <p style="margin:0 0 12px; color:var(--espresso);">{{ team.details or "No details entered yet." }}</p>
+  {% if team.stats %}
+  <div style="display:flex; gap:12px; flex-wrap:wrap;">
+    <span class="pill-badge">Played: {{ team.stats.played }}</span>
+    <span class="pill-badge">Won: {{ team.stats.won }}</span>
+    <span class="pill-badge">Lost: {{ team.stats.lost }}</span>
+    <span class="pill-badge pill-badge-gold">Points: {{ team.stats.points }}</span>
+  </div>
+  {% endif %}
+</div>
+
+<div class="glass-panel" style="padding: 24px;">
+  <h3 class="panel-heading">Registered Squad Roster ({{ team.players|length }})</h3>
+  {% if team.players %}
+    {% include "partials/squad_roster_grid.html" %}
+  {% else %}
+  <p style="margin:0; color:var(--espresso);">Official department squad details shown above. Players drafted by Admin will appear here.</p>
+  {% endif %}
+</div>
+{% endblock %}

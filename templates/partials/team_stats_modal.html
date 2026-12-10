@@ -1,0 +1,103 @@
+{% if team %}
+<div class="inspector-head">
+  <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+    {% if team.logo_url %}
+    <img src="{{ team.logo_url }}" alt="{{ team.name }} logo" class="team-logo-md" loading="lazy" />
+    {% endif %}
+    <div>
+      <span class="arena-kicker">{{ event.name }} • {{ team.division|upper }} DIVISION • STATS</span>
+      <h4>{{ team.name }}</h4>
+      <div class="inspector-captain">
+        Captain: {{ team.captain or "TBD" }}
+        {% if team.vice_captain %}&nbsp;•&nbsp; Vice-Captain: {{ team.vice_captain }}{% endif %}
+      </div>
+    </div>
+  </div>
+  <a href="/events/{{ event.slug }}/teams/{{ team.id }}/stats.pdf" class="btn btn-terracotta btn-sm">
+    Download PDF
+  </a>
+</div>
+
+<p class="inspector-desc">{{ team.details or "Official participating squad." }}</p>
+
+{% if photos %}
+<div class="inspector-photos">
+  {% for p in photos %}
+  <img src="{{ p }}" alt="{{ team.name }} photo {{ loop.index }}" />
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="inspector-section-title">Team Statistics</div>
+<div class="inspector-kpis">
+  <div class="ikpi"><span>Played</span><strong>{{ team.stats.played if team.stats else 0 }}</strong></div>
+  <div class="ikpi"><span>Won</span><strong>{{ team.stats.won if team.stats else 0 }}</strong></div>
+  <div class="ikpi"><span>Lost</span><strong>{{ team.stats.lost if team.stats else 0 }}</strong></div>
+  <div class="ikpi ikpi-accent"><span>Points</span><strong>{{ team.stats.points if team.stats else 0 }}</strong></div>
+</div>
+
+{% if extra %}
+<div class="inspector-extra">
+  {% for k, v in extra.items() %}
+  <span class="pill-badge">{{ k }}: {{ v }}</span>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if team.players %}
+<div class="inspector-section-title" style="margin-top:10px;">Registered Squad ({{ team.players|length }})</div>
+<div class="inspector-squad-list">
+  {% for p in team.players %}
+  <div class="squad-chip">
+    <div class="squad-chip-person">
+      {% if p.photo_url %}
+      <img src="{{ p.photo_url }}" alt="{{ p.full_name }}" class="player-avatar" loading="lazy" />
+      {% else %}
+      <span class="player-avatar player-avatar-fallback" aria-hidden="true">{{ p.full_name[:1]|upper }}</span>
+      {% endif %}
+      <div class="squad-chip-text">
+        <strong>{{ p.full_name }}</strong>
+        <span>{{ p.roll_no }} • {{ p.player_spec }}</span>
+      </div>
+    </div>
+    {% if p.team_role == 'captain' %}
+    <em class="role-tag role-cap">C</em>
+    {% elif p.team_role == 'vice_captain' %}
+    <em class="role-tag role-vc">VC</em>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="inspector-section-title" style="margin-top:12px;">Top Team Statistics ({{ event.name }})</div>
+<div class="inspector-top-wrap">
+  <table class="glass-table inspector-top-table">
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Team</th>
+        <th>W</th>
+        <th>Pts</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in top_stats %}
+      <tr {% if row.team.id == team.id %}class="is-current-row"{% endif %}>
+        <td>{{ loop.index }}</td>
+        <td>
+          <button type="button" class="bt-inline-link" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ row.team.id }}/stats" style="display:inline-flex; align-items:center; gap:5px;">
+            {% if row.team.logo_url %}<img src="{{ row.team.logo_url }}" alt="" class="team-logo-xs" loading="lazy" />{% endif %}
+            <span>{{ row.team.name }}</span>
+          </button>
+        </td>
+        <td>{{ row.won }}</td>
+        <td class="pts-highlight">{{ row.points }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p style="margin:0; color:var(--espresso);">Click any team on the tree graph to inspect its details, photos, statistics, and PDF report.</p>
+{% endif %}

@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+.pytest_cache/
+tests/
+uploads/
+*.pyc
+*.zip
+*.db
+.dev_secret
+.env*
+!.env.example
+Dockerfile
+render.yaml
+pytest.ini

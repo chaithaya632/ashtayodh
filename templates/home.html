@@ -1,0 +1,211 @@
+{% extends "base.html" %}
+{% block title %}{{ festival_title }} — {{ college_name }}{% endblock %}
+
+{% block content %}
+{% set romans = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"] %}
+
+<!-- 1. Museum Exhibition Auto-Sliding Hero Showcase (Borderless) -->
+<section id="heroSlider" class="slider-shell" aria-label="Festival Highlights Slider">
+  <div class="slider-track">
+    {% for slide in slides %}
+    <div class="hero-slide {% if loop.first %}is-active{% endif %}">
+      <img
+        src="{{ slide.image_path }}"
+        alt="{{ slide.title or 'ASHTAYODH Highlight' }}"
+        decoding="async"
+        {% if loop.first %}fetchpriority="high"{% else %}loading="lazy"{% endif %}
+      />
+      <div class="hero-slide-overlay">
+        <div class="hero-slide-copy">
+          <span class="hero-slide-kicker">ASHTAYODH • CHRONICLE {{ loop.index }} / {{ slides|length }}</span>
+          <h2>{{ slide.title }}</h2>
+          <p class="editorial-italic" style="font-size: 17px; color: var(--espresso);">{{ slide.caption }}</p>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  {% if slides|length > 1 %}
+  <button type="button" class="slider-arrow prev" aria-label="Previous slide">❮</button>
+  <button type="button" class="slider-arrow next" aria-label="Next slide">❯</button>
+  <div class="slider-dots" role="tablist" aria-label="Slide selector">
+    {% for slide in slides %}
+    <button type="button" class="slider-dot {% if loop.first %}is-active{% endif %}" aria-label="Slide {{ loop.index }}"></button>
+    {% endfor %}
+  </div>
+  <div class="slider-progress-bar" aria-hidden="true"></div>
+  {% endif %}
+</section>
+
+<!-- 2. Proclamation Marquee Ticker (Reference Style) -->
+<div class="epic-ticker" aria-label="Live Announcements">
+  <div class="epic-ticker-track">
+    <span class="ticker-pill">LIVE</span>
+    <span>Hover over <strong>Events</strong> in the menu bar and point at <strong>Cricket</strong> (or any event) to inspect its Transparent Tree Graph &amp; Team Stats directly.</span>
+    <span class="ticker-pill">ASHTA ARENAS</span>
+    <span>Click any of the 8 teams directly on the tree graph to view captain details, photos, rankings &amp; downloadable PDF reports in place.</span>
+  </div>
+</div>
+
+<!-- 3. The 8 Uniform Event Cards (Roman Numeral Museum Vitrines) -->
+<section aria-label="Eight ASHTAYODH Events" class="reveal-on-scroll">
+  <div class="section-header-bar glass-panel">
+    <div>
+      <h2>The Eight Arenas of {{ festival_title }}</h2>
+      <p class="section-sub">Select an arena vitrine (or hover Events in the menu) to open its live transparent Knockout Tree Graph below.</p>
+    </div>
+    {% if admin %}
+    <a href="/admin?section=events" class="btn btn-gold btn-sm">Edit 8 Events in Admin →</a>
+    {% endif %}
+  </div>
+
+  <div class="events-grid-8">
+    {% for ev in events %}
+    <button
+      type="button"
+      data-load-event="{{ ev.slug }}"
+      data-event-card="{{ ev.slug }}"
+      class="event-card glass-panel {% if active_event_ctx and active_event_ctx.event.slug == ev.slug %}is-selected{% endif %}"
+    >
+      <div>
+        <div class="event-card-top-row">
+          <span class="event-card-index">Event {{ loop.index }}</span>
+          <span class="event-roman-numeral" aria-hidden="true">{{ romans[loop.index0] if loop.index0 < 8 else loop.index }}</span>
+        </div>
+        <h3>{{ ev.name }}</h3>
+        <p class="event-card-sub">{{ ev.subtitle }}</p>
+        <p class="event-card-desc">{{ ev.description }}</p>
+      </div>
+      <div class="event-card-footer">
+        <span>Boys / Girls Divisions</span>
+        <span>Open Tree Graph ↓</span>
+      </div>
+    </button>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- 4. Same-Page Transparent Tree Graph + Docked Team Details Pane -->
+{% if active_event_ctx %}
+<section id="arenaStage" class="glass-panel arena-stage ornate-corners reveal-on-scroll" aria-label="Interactive Bracket Tree and Teams">
+  <span class="corner-filigree tl" aria-hidden="true"></span>
+  <span class="corner-filigree tr" aria-hidden="true"></span>
+  <span class="corner-filigree bl" aria-hidden="true"></span>
+  <span class="corner-filigree br" aria-hidden="true"></span>
+  <div id="arenaStageContent">
+    {% with
+      event=active_event_ctx.event,
+      teams=active_event_ctx.teams,
+      active_division=active_event_ctx.active_division,
+      allowed_divisions=active_event_ctx.allowed_divisions,
+      teams_by_id=active_event_ctx.teams_by_id,
+      by_slot=active_event_ctx.by_slot,
+      semi_team_ids=active_event_ctx.semi_team_ids,
+      champion=active_event_ctx.champion,
+      top_stats=active_event_ctx.top_stats,
+      default_team=active_event_ctx.default_team,
+      default_photos=active_event_ctx.default_photos,
+      default_extra=active_event_ctx.default_extra
+    %}
+      {% include "partials/event_stage.html" %}
+    {% endwith %}
+  </div>
+</section>
+{% endif %}
+
+<!-- 5. Same-Page 48%/48% Split Showcase: Finance Ledger + Custom Tabs -->
+<section id="financeChroniclesStage" class="split-48-row reveal-on-scroll" aria-label="Finance and Festival Tabs">
+  <div id="financeStage" class="glass-panel stage-panel ornate-corners">
+    <span class="corner-filigree tl" aria-hidden="true"></span>
+    <span class="corner-filigree tr" aria-hidden="true"></span>
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
+      <div>
+        <h2 class="stage-panel-title">Finance &amp; Expenses</h2>
+        <p class="section-sub">Auto-calculated Total Budget, Spent &amp; Balance</p>
+      </div>
+      {% if admin %}
+      <a href="/admin?section=finance" class="btn btn-gold btn-sm">Manage Finance</a>
+      {% endif %}
+    </div>
+
+    {% if finance_summary %}
+    <div class="kpi-grid-3">
+      <div class="kpi-card glass-panel-inner">
+        <div class="kpi-label">Total Budget</div>
+        <div class="kpi-value">₹ {{ "{:,.0f}".format(finance_summary.total_budget) }}</div>
+      </div>
+      <div class="kpi-card glass-panel-inner">
+        <div class="kpi-label">Total Spent</div>
+        <div class="kpi-value kpi-value-spent">₹ {{ "{:,.0f}".format(finance_summary.total_spent) }}</div>
+      </div>
+      <div class="kpi-card glass-panel-inner">
+        <div class="kpi-label">Balance</div>
+        <div class="kpi-value">₹ {{ "{:,.0f}".format(finance_summary.balance) }}</div>
+      </div>
+    </div>
+
+    <div class="glass-panel-inner glass-table-wrap" style="max-height:240px; overflow-y:auto;">
+      <table class="glass-table">
+        <thead>
+          <tr><th>Title</th><th>Type</th><th>Amount (₹)</th></tr>
+        </thead>
+        <tbody>
+          {% for entry in finance_summary.entries %}
+          <tr>
+            <td>{{ entry.title }}</td>
+            <td>{{ entry.entry_type|upper }}</td>
+            <td><strong>₹ {{ "{:,.2f}".format(entry.amount) }}</strong></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="glass-panel-inner" style="padding:22px; text-align:center;">
+      <p style="margin:0; color:var(--espresso);">Finance ledger is currently set to Private by the administrator.</p>
+    </div>
+    {% endif %}
+  </div>
+
+  <div id="tabShowcase" class="glass-panel stage-panel ornate-corners">
+    <span class="corner-filigree tl" aria-hidden="true"></span>
+    <span class="corner-filigree tr" aria-hidden="true"></span>
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+      <div>
+        <h2 class="stage-panel-title">Festival Proclamations &amp; Tabs</h2>
+        <p class="section-sub">Switch any admin-managed tab inline without leaving this page</p>
+      </div>
+      {% if admin %}
+      <a href="/admin?section=tabs" class="btn btn-gold btn-sm">Manage Tabs</a>
+      {% endif %}
+    </div>
+
+    {% if custom_tabs %}
+    <div class="inline-tab-pills" role="tablist">
+      {% for t in custom_tabs %}
+      <button
+        type="button"
+        role="tab"
+        data-tab-pill="{{ t.slug }}"
+        data-select-tab="{{ t.slug }}"
+        class="inline-tab-pill {% if loop.first %}is-active{% endif %}"
+      >
+        {{ t.title }}
+      </button>
+      {% endfor %}
+    </div>
+
+    {% for t in custom_tabs %}
+    <div data-tab-panel="{{ t.slug }}" class="inline-tab-body {% if loop.first %}is-active{% endif %}">
+      <h4>{{ t.title }}</h4>{{ t.content or "No content added yet." }}
+    </div>
+    {% endfor %}
+    {% else %}
+    <div class="glass-panel-inner" style="padding:20px;">
+      <p style="margin:0; color:var(--espresso);">No custom tabs added yet.</p>
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

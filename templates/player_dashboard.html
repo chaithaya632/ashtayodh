@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Player Dashboard — {{ festival_title }}{% endblock %}
+
+{% block content %}
+<div class="section-header-bar glass-panel">
+  <div>
+    <h2>Welcome, {{ player.full_name }}</h2>
+    <p class="section-sub">Roll No: <strong>{{ player.roll_no }}</strong> • {{ player.year }} • {{ player.department }}</p>
+  </div>
+  <div style="display:flex; gap:8px; flex-wrap:wrap;">
+    <a href="/player/register" class="btn btn-gold btn-sm">+ Register Another Event</a>
+    <form method="post" action="/player/logout" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ player_csrf_token }}" />
+      <button type="submit" class="btn btn-terracotta btn-sm">Logout</button>
+    </form>
+  </div>
+</div>
+
+{% if msg %}
+<div class="alert-banner">{{ msg }}</div>
+{% endif %}
+{% if error %}
+<div class="alert-banner" style="border-color:var(--terracotta);">{{ error }}</div>
+{% endif %}
+
+<div class="split-2col">
+  <div class="glass-panel" style="padding:20px;">
+    <h3 class="panel-heading">My Event Registrations &amp; Squads ({{ registrations|length }})</h3>
+    {% if registrations %}
+      {% for reg in registrations %}
+      <div class="glass-panel-inner" style="padding:15px; margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <div>
+            <strong style="font-size:16px; color:var(--maroon);">{{ reg.event.name }} ({{ reg.gender|title }})</strong>
+            <div style="font-size:12.5px; color:var(--terracotta); font-weight:600;">Spec: {{ reg.player_spec }}</div>
+            {% if reg.secondary_spec %}
+            <div style="font-size:12px;">Note: {{ reg.secondary_spec }}</div>
+            {% endif %}
+          </div>
+          {% if reg.team %}
+          <span class="pill-badge pill-badge-gold">
+            {{ reg.team.name }} • {{ reg.team_role.replace('_', ' ')|title }}
+          </span>
+          {% else %}
+          <span class="pill-badge">Pending Team Draft</span>
+          {% endif %}
+        </div>
+
+        {% if reg.team %}
+        <div style="font-size:12.5px; margin-bottom:10px;">
+          <strong>Captain:</strong> {{ reg.team.captain or "TBD" }}
+          {% if reg.team.vice_captain %}&nbsp;|&nbsp; <strong>Vice-Captain:</strong> {{ reg.team.vice_captain }}{% endif %}
+        </div>
+        {% if reg.team.players %}
+        <div class="inspector-squad-list" style="margin-bottom:10px;">
+          {% for mate in reg.team.players %}
+          <div class="squad-chip">
+            <div class="squad-chip-person">
+              {% if mate.photo_url %}
+              <img src="{{ mate.photo_url }}" alt="{{ mate.full_name }}" class="player-avatar" loading="lazy" />
+              {% else %}
+              <span class="player-avatar player-avatar-fallback" aria-hidden="true">{{ mate.full_name[:1]|upper }}</span>
+              {% endif %}
+              <div class="squad-chip-text">
+                <strong>{{ mate.full_name }}</strong>
+                <span>{{ mate.roll_no }} • {{ mate.player_spec }}</span>
+              </div>
+            </div>
+            {% if mate.team_role == 'captain' %}
+            <em class="role-tag role-cap">C</em>
+            {% elif mate.team_role == 'vice_captain' %}
+            <em class="role-tag role-vc">VC</em>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+        <a href="/events/{{ reg.event.slug }}" class="btn btn-maroon btn-sm">Open {{ reg.event.name }} Bracket →</a>
+        {% endif %}
+      </div>
+      {% endfor %}
+    {% else %}
+      <p style="margin:0;">You have no event registrations yet.</p>
+    {% endif %}
+  </div>
+
+  <div class="glass-panel" style="padding:20px; align-self:start;">
+    <h3 class="panel-heading">Update Login Password</h3>
+    <p class="section-sub" style="margin-bottom:14px;">
+      You signed in with your system-issued password. Optionally set a personal password below.
+    </p>
+    <form method="post" action="/player/password" style="display:flex; flex-direction:column; gap:12px;">
+      <input type="hidden" name="csrf_token" value="{{ player_csrf_token }}" />
+      <div class="form-field">
+        <label for="current_password">Current Password</label>
+        <input id="current_password" name="current_password" type="password" class="form-control" required />
+      </div>
+      <div class="form-field">
+        <label for="new_password">New Password (min 6 characters)</label>
+        <input id="new_password" name="new_password" type="password" minlength="6" class="form-control" required />
+      </div>
+      <button type="submit" class="btn btn-gold">Save New Password</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

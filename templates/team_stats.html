@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}{{ team.name }} Statistics — {{ event.name }}{% endblock %}
+
+{% block content %}
+<div class="section-header-bar glass-panel">
+  <div style="display:flex; align-items:center; gap:12px;">
+    {% if team.logo_url %}
+    <img src="{{ team.logo_url }}" alt="{{ team.name }} logo" class="team-logo-md" />
+    {% endif %}
+    <div>
+      <h2>{{ team.name }} — Statistics</h2>
+      <p class="section-sub">
+        {{ event.name }} ({{ team.division|title }} Division) • Captain: {{ team.captain or "TBD" }}
+        {% if team.vice_captain %}• Vice-Captain: {{ team.vice_captain }}{% endif %}
+      </p>
+    </div>
+  </div>
+  <div style="display:flex; gap:10px; flex-wrap:wrap;">
+    <a href="/events/{{ event.slug }}?division={{ team.division }}" class="btn btn-ghost btn-sm">← Bracket</a>
+    <a href="/events/{{ event.slug }}/teams/{{ team.id }}/stats.pdf" class="btn btn-gold">
+      Download PDF
+    </a>
+  </div>
+</div>
+
+<div class="split-2col">
+  <!-- Team Statistics -->
+  <div class="glass-panel glass-table-wrap">
+    <h3 class="panel-heading">Team Statistics</h3>
+    <table class="glass-table">
+      <tbody>
+        <tr>
+          <th>Team Name</th>
+          <td><strong>{{ team.name }}</strong></td>
+        </tr>
+        <tr>
+          <th>Captain</th>
+          <td>{{ team.captain or "-" }}</td>
+        </tr>
+        <tr>
+          <th>Vice-Captain</th>
+          <td>{{ team.vice_captain or "-" }}</td>
+        </tr>
+        <tr>
+          <th>Matches Played</th>
+          <td>{{ team.stats.played if team.stats else 0 }}</td>
+        </tr>
+        <tr>
+          <th>Won</th>
+          <td>{{ team.stats.won if team.stats else 0 }}</td>
+        </tr>
+        <tr>
+          <th>Lost</th>
+          <td>{{ team.stats.lost if team.stats else 0 }}</td>
+        </tr>
+        <tr>
+          <th>Points</th>
+          <td><strong class="pts-highlight">{{ team.stats.points if team.stats else 0 }}</strong></td>
+        </tr>
+        {% for k, v in extra.items() %}
+        <tr>
+          <th>{{ k }}</th>
+          <td>{{ v }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Top Team Statistics -->
+  <div class="glass-panel glass-table-wrap">
+    <h3 class="panel-heading">Top Team Statistics ({{ event.name }})</h3>
+    <table class="glass-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Team</th>
+          <th>Played</th>
+          <th>Won</th>
+          <th>Lost</th>
+          <th>Points</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in top_stats %}
+        <tr {% if row.team.id == team.id %}style="background: rgba(254,187,96,0.35);"{% endif %}>
+          <td><strong>{{ loop.index }}</strong></td>
+          <td>
+            <a href="/events/{{ event.slug }}/teams/{{ row.team.id }}/stats" class="bt-inline-link" style="display:inline-flex; align-items:center; gap:6px;">
+              {% if row.team.logo_url %}<img src="{{ row.team.logo_url }}" alt="" class="team-logo-xs" loading="lazy" />{% endif %}
+              <span>{{ row.team.name }}</span>
+            </a>
+          </td>
+          <td>{{ row.played }}</td>
+          <td>{{ row.won }}</td>
+          <td>{{ row.lost }}</td>
+          <td><strong class="pts-highlight">{{ row.points }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="glass-panel" style="padding: 24px; margin-top: 22px;">
+  <h3 class="panel-heading">Squad Roster &amp; Player Photos ({{ team.players|length }})</h3>
+  {% if team.players %}
+    {% include "partials/squad_roster_grid.html" %}
+  {% else %}
+  <p style="margin:0; color:var(--espresso);">Drafted players and their photos will appear here once assigned to this team.</p>
+  {% endif %}
+</div>
+{% endblock %}
