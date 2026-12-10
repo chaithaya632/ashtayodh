@@ -63,16 +63,12 @@ def test_public_pages_and_8_events(client: TestClient):
     # Background video must NOT play on non-login pages
     assert 'id="epicBgVideo"' not in home.text
 
-    # Background video MUST render on both Admin Login and Player Login
-    admin_login = client.get("/admin/login")
-    assert admin_login.status_code == 200
-    assert 'id="epicBgVideo"' in admin_login.text
-    assert "/static/video/epic-bg.mp4" in admin_login.text
-
-    player_login = client.get("/player/login")
-    assert player_login.status_code == 200
-    assert 'id="epicBgVideo"' in player_login.text
-    assert "/static/video/epic-bg.mp4" in player_login.text
+    # Background video MUST render on Admin Login, Player Login, and Player Registration
+    for video_route in ("/admin/login", "/player/login", "/player/register", "/player/register/cricket"):
+        page = client.get(video_route)
+        assert page.status_code == 200
+        assert 'id="epicBgVideo"' in page.text
+        assert "/static/video/epic-bg.mp4" in page.text
 
     partial_kabaddi = client.get("/partials/event/kabaddi")
     assert partial_kabaddi.status_code == 200

@@ -762,7 +762,7 @@ def player_register_select_event(
         events = [ev for ev in all_events if event_supports_gender(ev.slug, selected_gender)]
     else:
         events = all_events
-    ctx = _base_context(request, db, admin)
+    ctx = _base_context(request, db, admin, show_bg_video=True)
     ctx.update(
         {
             "step": 1,
@@ -797,7 +797,7 @@ def player_register_event_form(
     elif clean_gender not in allowed_genders:
         clean_gender = allowed_genders[0] if len(allowed_genders) == 1 else ""
 
-    ctx = _base_context(request, db, admin)
+    ctx = _base_context(request, db, admin, show_bg_video=True)
     ctx.update(
         {
             "step": 2,
@@ -903,7 +903,7 @@ async def player_register_submit(
             error_status = exc.status_code
 
     if error_msg:
-        ctx = _base_context(request, db, admin)
+        ctx = _base_context(request, db, admin, show_bg_video=True)
         ctx.update(
             {
                 "step": 2,
@@ -958,7 +958,7 @@ async def player_register_submit(
     db.add(reg)
     db.commit()
 
-    ctx = _base_context(request, db, admin)
+    ctx = _base_context(request, db, admin, show_bg_video=True)
     ctx.update(
         {
             "step": 2,
