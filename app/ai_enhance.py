@@ -35,27 +35,38 @@ def _build_user_prompt(title: str, content: str) -> str:
 
 
 async def _call_gemini(user_prompt: str, api_key: str, primary_model: str) -> str:
-    models_to_try = list(dict.fromkeys([primary_model, "gemini-3.6-flash", "gemini-2.5-flash"]))
+    models_to_try = list(
+        dict.fromkeys(
+            [
+                primary_model,
+                "gemini-3.5-flash-lite",
+                "gemini-flash-lite-latest",
+                "gemini-flash-latest",
+                "gemini-3.1-flash-lite",
+            ]
+        )
+    )
     payload = {
         "system_instruction": {"parts": [{"text": _SYSTEM_PROMPT}]},
         "contents": [{"parts": [{"text": user_prompt}]}],
     }
     headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
     last_detail = ""
-    async with httpx.AsyncClient(timeout=25) as client:
+    async with httpx.AsyncClient(timeout=12) as client:
         for model in models_to_try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             try:
                 resp = await client.post(url, headers=headers, json=payload)
+            except httpx.TimeoutException:
+                last_detail = f"Timeout on {model}"
+                continue
             except httpx.HTTPError as exc:
                 raise AIProviderError("Could not connect to Gemini AI service right now.") from exc
-            if resp.status_code == 404:
-                last_detail = f"Model {model} unavailable"
+            if resp.status_code in (404, 429, 503):
+                last_detail = f"Model {model} returned HTTP {resp.status_code}"
                 continue
             if resp.status_code in (401, 403):
                 raise AIProviderError("Configured Gemini API key was rejected.")
-            if resp.status_code == 429:
-                raise AIProviderError("Gemini free quota rate limit reached. Please wait a moment and try again.")
             if resp.status_code != 200:
                 last_detail = f"HTTP {resp.status_code}"
                 raise AIProviderError(f"Gemini returned an error ({last_detail}).")
@@ -67,7 +78,7 @@ async def _call_gemini(user_prompt: str, api_key: str, primary_model: str) -> st
                 if text_out:
                     return text_out
             raise AIProviderError("AI returned an empty response. Please refine your draft and try again.")
-    raise AIProviderError(f"Configured Gemini model unavailable ({last_detail}).")
+    raise AIProviderError(f"Gemini AI service is currently busy or unavailable ({last_detail}).")
 
 
 async def _call_openai_compat(user_prompt: str, url: str, api_key: str, model: str) -> str:
@@ -104,7 +115,7 @@ async def enhance_tab_content(title: str, content: str) -> str:
 
     user_prompt = _build_user_prompt(title, clean_content)
     gemini_key = cfg.GEMINI_API_KEY or os.getenv("GEMINI_API_KEY", "").strip()
-    gemini_model = cfg.GEMINI_MODEL or os.getenv("GEMINI_MODEL", "gemini-3.6-flash").strip() or "gemini-3.6-flash"
+    gemini_model = cfg.GEMINI_MODEL or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
     groq_key = cfg.GROQ_API_KEY or os.getenv("GROQ_API_KEY", "").strip()
     openai_key = cfg.OPENAI_API_KEY or os.getenv("OPENAI_API_KEY", "").strip()
     if gemini_key:

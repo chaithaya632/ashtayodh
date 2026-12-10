@@ -679,8 +679,15 @@ def test_admin_tab_ai_enhance_endpoint_and_ui(client: TestClient, monkeypatch: p
     assert no_key.status_code == 503
     assert "GEMINI_API_KEY" in no_key.json()["detail"]
 
-    # 6. With GEMINI_API_KEY configured, Gemini REST call polishes grammar & structure cleanly
-    captured: dict = {}
+    # 6. With GEMINI_API_KEY configured, 503 on primary model falls back cleanly to next model
+    calls: list[dict] = []
+
+    class _BusyResp:
+        status_code = 503
+
+        @staticmethod
+        def json():
+            return {"error": {"code": 503, "message": "high demand"}}
 
     class _FakeResp:
         status_code = 200
@@ -702,12 +709,11 @@ def test_admin_tab_ai_enhance_endpoint_and_ui(client: TestClient, monkeypatch: p
             }
 
     async def _fake_post(self, url, headers=None, json=None, **kwargs):
-        captured["url"] = url
-        captured["headers"] = headers or {}
-        captured["json"] = json or {}
-        return _FakeResp()
+        calls.append({"url": url, "headers": headers or {}, "json": json or {}})
+        return _BusyResp() if len(calls) == 1 else _FakeResp()
 
     monkeypatch.setattr(cfg, "GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setattr(cfg, "GEMINI_MODEL", "gemini-3.8-flash")
     monkeypatch.setattr(httpx.AsyncClient, "post", _fake_post)
 
     ok = client.post(
@@ -721,7 +727,10 @@ def test_admin_tab_ai_enhance_endpoint_and_ui(client: TestClient, monkeypatch: p
     )
     assert ok.status_code == 200
     assert "8:30 AM" in ok.json()["enhanced_content"]
-    assert captured["headers"].get("x-goog-api-key") == "test-gemini-key"
-    assert "key=" not in captured["url"]
-    assert "system_instruction" in captured["json"]
-    assert "generationConfig" not in captured["json"]
+    assert len(calls) == 2
+    assert "gemini-3.8-flash" in calls[0]["url"]
+    assert "gemini-3.5-flash-lite" in calls[1]["url"]
+    assert calls[1]["headers"].get("x-goog-api-key") == "test-gemini-key"
+    assert "key=" not in calls[1]["url"]
+    assert "system_instruction" in calls[1]["json"]
+    assert "generationConfig" not in calls[1]["json"]
