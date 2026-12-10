@@ -10,7 +10,7 @@
     <div>
       <h2>{{ team.name }} — Team Details &amp; Statistics</h2>
       <p class="section-sub">
-        {{ event.name }} ({{ team.division|title }} Division) • Captain: {{ team.captain or "TBD" }}
+        {{ event.name }} ({{ division_label(team.division) }}) • Captain: {{ team.captain or "TBD" }}
         {% if team.vice_captain %}• Vice-Captain: {{ team.vice_captain }}{% endif %}
       </p>
     </div>
@@ -35,8 +35,8 @@
           <td><strong>{{ team.name }}</strong></td>
         </tr>
         <tr>
-          <th>Division</th>
-          <td>{{ team.division|title }} Division</td>
+          <th>Category</th>
+          <td>{{ division_label(team.division) }}</td>
         </tr>
         <tr>
           <th>Team Details</th>

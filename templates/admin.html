@@ -336,7 +336,7 @@
             <select name="team_id" class="form-control" aria-label="Assign team for {{ p.roll_no }}">
               <option value="">-- Unassigned --</option>
               {% for tm in ev_teams %}
-              <option value="{{ tm.id }}" {% if p.team_id == tm.id %}selected{% endif %}>{{ tm.name }}</option>
+              <option value="{{ tm.id }}" {% if p.team_id == tm.id %}selected{% endif %}>{{ tm.name }}{% if ev_teams|length > 8 %} [{{ division_label(tm.division) }}]{% endif %}</option>
               {% endfor %}
             </select>
             <div style="display:flex; gap:6px;">
@@ -413,10 +413,17 @@
       </select>
     </div>
     <div class="form-field">
-      <label for="wizard_division">Step 1B: Category (Boys / Girls) *</label>
+      <label for="wizard_division">Step 1B: Category / Sub-Bracket *</label>
       <select id="wizard_division" name="division" class="form-control" required>
         <option value="boys" {% if selected_division == 'boys' %}selected{% endif %}>Boys Division</option>
         <option value="girls" {% if selected_division == 'girls' %}selected{% endif %}>Girls Division</option>
+        <option value="boys_singles" {% if selected_division == 'boys_singles' %}selected{% endif %}>Boys Singles (Badminton / Carroms)</option>
+        <option value="boys_doubles" {% if selected_division == 'boys_doubles' %}selected{% endif %}>Boys Doubles (Badminton / Carroms)</option>
+        <option value="girls_singles" {% if selected_division == 'girls_singles' %}selected{% endif %}>Girls Singles (Badminton)</option>
+        <option value="girls_doubles" {% if selected_division == 'girls_doubles' %}selected{% endif %}>Girls Doubles (Badminton)</option>
+        <option value="girls_throwball" {% if selected_division == 'girls_throwball' %}selected{% endif %}>Girls Throwball</option>
+        <option value="girls_tenn_sgl" {% if selected_division == 'girls_tenn_sgl' %}selected{% endif %}>Tennikoit Singles (Girls)</option>
+        <option value="girls_tenn_dbl" {% if selected_division == 'girls_tenn_dbl' %}selected{% endif %}>Tennikoit Doubles (Girls)</option>
       </select>
     </div>
     <div>
@@ -428,7 +435,7 @@
   <div style="margin-top:16px; padding-top:14px; border-top:1.5px solid var(--taupe);">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
       <strong style="color:var(--maroon); font-size:15px;">
-        Step 2: Create {{ selected_event.name }} — {{ selected_division|title }} Division Team ({{ selected_teams|length }} / 8)
+        Step 2: Create {{ selected_event.name }} — {{ division_label(selected_division) }} Team ({{ selected_teams|length }} / 8)
       </strong>
       <a href="/admin?section=events&create_step=1&event_id={{ selected_event.id }}&division={{ selected_division }}" class="btn btn-ghost btn-sm">← Change Event / Category</a>
     </div>
@@ -439,9 +446,9 @@
       {% if selected_teams|length >= 8 %}
       <div class="form-field" style="grid-column:1 / -1;">
         <div class="alert-banner" style="margin-bottom:8px;">
-          {{ selected_event.name }} ({{ selected_division|title }}) currently has 8 / 8 seeded teams. Select a placeholder team below to replace with this new squad:
+          {{ selected_event.name }} ({{ division_label(selected_division) }}) currently has 8 / 8 seeded teams. Select a placeholder team below to replace with this new squad:
         </div>
-        <label>Replace Existing {{ selected_division|title }} Team Slot *</label>
+        <label>Replace Existing {{ division_label(selected_division) }} Team Slot *</label>
         <select name="replace_team_id" class="form-control" required>
           {% for old_tm in selected_teams|reverse %}
           <option value="{{ old_tm.id }}">{{ old_tm.name }}</option>
@@ -486,7 +493,7 @@
 
       <div style="grid-column:1 / -1; margin-top:4px;">
         <label style="display:block; font-size:12px; font-weight:700; color:var(--maroon); margin-bottom:8px;">
-          Registered {{ selected_division|title }} Players for {{ selected_event.name }} ({{ event_players|length }} found — you can upload Team Logo after creating team):
+          Registered {{ selected_gender|title }} Players for {{ selected_event.name }} ({{ event_players|length }} found — you can upload Team Logo after creating team):
         </label>
         {% if event_players %}
         <div class="wizard-players-grid">
@@ -538,7 +545,7 @@
     <strong style="color:var(--maroon); font-size:13px;">Division:</strong>
     {% for div in allowed_divisions %}
     <a href="/admin?section=events&event_id={{ selected_event.id }}&division={{ div }}" class="btn btn-sm {% if selected_division == div %}btn-gold{% else %}btn-ghost{% endif %}">
-      {{ div|title }} Teams
+      {{ division_label(div) }} Teams
     </a>
     {% endfor %}
   </div>
@@ -558,7 +565,7 @@
 </div>
 
 <div class="glass-panel glass-table-wrap">
-  <h3 style="margin-top:0; color:var(--maroon);">Teams, Team Logo &amp; Statistics — {{ selected_event.name }} ({{ selected_division|title }} • {{ selected_teams|length }} / 8)</h3>
+  <h3 style="margin-top:0; color:var(--maroon);">Teams, Team Logo &amp; Statistics — {{ selected_event.name }} ({{ division_label(selected_division) }} • {{ selected_teams|length }} / 8)</h3>
   <table class="glass-table">
     <thead>
       <tr>
@@ -646,7 +653,7 @@
     <strong style="color:var(--maroon); font-size:13px;">Division:</strong>
     {% for div in allowed_divisions %}
     <a href="/admin?section=fixtures&event_id={{ selected_event.id }}&division={{ div }}" class="btn btn-sm {% if selected_division == div %}btn-gold{% else %}btn-ghost{% endif %}">
-      {{ div|title }} Fixtures
+      {{ division_label(div) }} Fixtures
     </a>
     {% endfor %}
   </div>
@@ -655,7 +662,7 @@
 
 <div class="glass-panel glass-table-wrap">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
-    <h3 style="margin:0; color:var(--maroon);">Bracket Fixtures — {{ selected_event.name }} ({{ selected_division|title }} Division)</h3>
+    <h3 style="margin:0; color:var(--maroon);">Bracket Fixtures — {{ selected_event.name }} ({{ division_label(selected_division) }})</h3>
     <a href="/events/{{ selected_event.slug }}?division={{ selected_division }}" class="btn btn-ghost btn-sm">View Public Bracket ↗</a>
   </div>
   <p class="section-sub" style="margin-bottom:14px;">

@@ -36,7 +36,7 @@
           <strong class="player-card-name">{{ team.captain }}</strong>
           <em class="role-tag role-cap">Captain</em>
         </div>
-        <div class="player-card-spec">{{ team.division|title }} Division Leadership</div>
+        <div class="player-card-spec">{{ division_label(team.division) }} Leadership</div>
       </div>
     </div>
     {% endif %}
@@ -48,7 +48,7 @@
           <strong class="player-card-name">{{ team.vice_captain }}</strong>
           <em class="role-tag role-vc">Vice-Captain</em>
         </div>
-        <div class="player-card-spec">{{ team.division|title }} Division Leadership</div>
+        <div class="player-card-spec">{{ division_label(team.division) }} Leadership</div>
       </div>
     </div>
     {% endif %}

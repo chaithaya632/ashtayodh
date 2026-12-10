@@ -1,7 +1,7 @@
 <div class="arena-stage-header">
   <div>
-    <span class="arena-kicker">TRANSPARENT KNOCKOUT TREE GRAPH • {{ (active_division or 'boys')|upper }} DIVISION (8 TEAMS)</span>
-    <h3>{{ event.name }} — {{ (active_division or 'boys')|title }} Bracket</h3>
+    <span class="arena-kicker">TRANSPARENT KNOCKOUT TREE GRAPH • {{ division_label(active_division or 'boys')|upper }} BRACKET (8 TEAMS)</span>
+    <h3>{{ event.name }} — {{ division_label(active_division or 'boys') }} Bracket</h3>
     <p>{{ event.subtitle }} — Click any team directly on the tree to view logos, player photos, details, stats &amp; PDF.</p>
   </div>
   <div class="arena-stage-actions">
@@ -14,12 +14,12 @@
         data-division="{{ div }}"
         class="btn btn-sm {% if active_division == div %}btn-gold{% else %}btn-ghost{% endif %}"
       >
-        {{ div|title }} Division
+        {{ division_label(div) }}
       </button>
       {% endfor %}
     </div>
     {% elif active_division %}
-    <span class="pill-badge">{{ active_division|title }} Only</span>
+    <span class="pill-badge">{{ division_label(active_division) }} Only</span>
     {% endif %}
     <span class="pill-badge pill-badge-gold">{{ teams|length }} / 8 Teams</span>
     {% if admin %}

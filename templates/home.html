@@ -78,7 +78,8 @@
         <p class="event-card-desc">{{ ev.description }}</p>
       </div>
       <div class="event-card-footer">
-        <span>Boys / Girls Divisions</span>
+        {% set b = event_brackets.get(ev.slug) %}
+        <span>{% if b %}{{ b.allowed_divisions|length }} Bracket{{ '' if b.allowed_divisions|length == 1 else 's' }}{% else %}Boys / Girls{% endif %}</span>
         <span>Open Tree Graph ↓</span>
       </div>
     </button>

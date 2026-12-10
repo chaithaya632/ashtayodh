@@ -10,7 +10,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.models import Event, Team
-from app.services import sort_team_players
+from app.services import division_label, sort_team_players
 
 
 def build_team_stats_pdf(
@@ -66,7 +66,7 @@ def build_team_stats_pdf(
     story = [
         Paragraph("ASHTAYODH — NRI College Intra Mural Portal", title_style),
         Paragraph(
-            f"Event: <b>{escape(event.name)} ({escape(team.division.title())})</b> &nbsp;|&nbsp; "
+            f"Event: <b>{escape(event.name)} ({escape(division_label(team.division))})</b> &nbsp;|&nbsp; "
             f"Team: <b>{escape(team.name)}</b> &nbsp;|&nbsp; "
             f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
             sub_style,
@@ -94,7 +94,7 @@ def build_team_stats_pdf(
     team_rows = [
         ["Field", "Value"],
         ["Team Name", escape(team.name)],
-        ["Category", f"{escape(team.division.title())} Division"],
+        ["Category", escape(division_label(team.division))],
         ["Captain", escape(team.captain or "-")],
         ["Vice-Captain", escape(team.vice_captain or "-")],
         ["Team Details", Paragraph(escape(team.details or "-"), styles["Normal"])],

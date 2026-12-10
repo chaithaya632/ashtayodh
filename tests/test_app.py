@@ -848,3 +848,105 @@ def test_stats_show_team_details_and_every_player_small_profile(client: TestClie
     assert seeded_partial.status_code == 200
     assert "Team Details" in seeded_partial.text
     assert "All Players &amp; Small Profiles (0)" in seeded_partial.text
+
+
+def test_official_16_schedule_pdf_brackets_and_sub_divisions(client: TestClient):
+    from app.models import Match, SiteSetting, Team
+    from app.services import CIRCULAR_CATALOG_VERSION, OFFICIAL_BRACKETS, sync_circular_catalog
+
+    # 1. Verify all 16 official PDF brackets & exact Round 1 pairings (plus Girls Badminton Singles #8 = 2K24 AHS)
+    for (slug, div), expected_pairs in OFFICIAL_BRACKETS.items():
+        resp = client.get(f"/api/events/{slug}/bracket?division={div}")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["event"]["division"] == div
+        teams_by_id = {t["id"]: t["name"] for t in data["teams"]}
+        assert len(teams_by_id) == 8
+        by_slot = {m["match_slot"]: m for m in data["matches"]}
+        for slot, exp_t1, exp_t2 in expected_pairs:
+            assert teams_by_id[by_slot[slot]["team1_id"]] == exp_t1
+            assert teams_by_id[by_slot[slot]["team2_id"]] == exp_t2
+
+    # 2. Verify sub-bracket navigation tabs render cleanly on inline partial under strictly 8 Events
+    assert len(client.get("/api/events").json()) == 8
+    bad_partial = client.get("/partials/event/badminton?division=girls_singles")
+    assert bad_partial.status_code == 200
+    for label in ("Boys Singles", "Boys Doubles", "Girls Singles", "Girls Doubles"):
+        assert label in bad_partial.text
+    assert "2K24 AHS" in bad_partial.text
+
+    tt_partial = client.get("/partials/event/throwball-tennikoit?division=girls_tenn_dbl")
+    assert tt_partial.status_code == 200
+    for label in ("Girls Throwball", "Tennikoit Singles", "Tennikoit Doubles"):
+        assert label in tt_partial.text
+
+    # 3. Boys Badminton player can be assigned cleanly into Boys Doubles team (gender matches sub-bracket)
+    buf = io.BytesIO()
+    Image.new("RGB", (120, 120), color=(216, 168, 88)).save(buf, format="PNG")
+    reg_resp = client.post(
+        "/player/register/badminton",
+        data={
+            "gender": "boys",
+            "roll_no": "23MLT777",
+            "full_name": "Rohan Chakri",
+            "year": "B.Sc. 3rd Year",
+            "department": "B.Sc. (MLT)",
+            "player_spec": "Doubles Specialist",
+        },
+        files={"photo": ("rohan.png", buf.getvalue(), "image/png")},
+    )
+    assert reg_resp.status_code == 201
+
+    csrf = _login_and_get_csrf(client)
+    bad_ev = next(e for e in client.get("/api/events").json() if e["slug"] == "badminton")
+    wiz_bd = client.get(f"/admin?section=events&create_step=2&event_id={bad_ev['id']}&division=boys_doubles")
+    assert wiz_bd.status_code == 200
+    assert "23MLT777" in wiz_bd.text
+    pid = re.search(r'name="player_ids"\s+value="(\d+)"', wiz_bd.text).group(1)
+    bd_team = client.get("/api/events/badminton/bracket?division=boys_doubles").json()["teams"][0]
+    assign_resp = client.post(
+        f"/admin/players/{pid}/assign",
+        data={"team_id": str(bd_team["id"]), "team_role": "captain", "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert assign_resp.status_code == 303
+    assert "Boys Doubles" in client.get(f"/events/badminton/teams/{bd_team['id']}/stats").text
+
+    # 4. Simulate live DB upgrade from old placeholder seed (`circular-2026-12-v3`) to v4 official brackets
+    with SessionLocal() as db:
+        set_row = db.get(SiteSetting, "catalog_version")
+        if set_row:
+            set_row.value = "circular-2026-12-v3"
+        cricket = db.query(Team).filter(Team.division == "boys").all()
+        for idx, tm in enumerate(cricket[:8]):
+            tm.name = f"Legacy Seed {idx}"
+            tm.captain = f"Captain {idx}"
+        # Collapse Carroms / Badminton / Throwball sub-divisions back to legacy flat 'boys'/'girls'
+        for tm in db.query(Team).filter(Team.division.in_(["boys_doubles", "girls_doubles", "girls_tenn_sgl", "girls_tenn_dbl"])).all():
+            db.delete(tm)
+        for tm in db.query(Team).filter(Team.division == "boys_singles").all():
+            tm.division = "boys"
+            tm.name = f"Old {tm.name}"
+        for tm in db.query(Team).filter(Team.division == "girls_singles").all():
+            tm.division = "girls"
+        for tm in db.query(Team).filter(Team.division == "girls_throwball").all():
+            tm.division = "girls"
+        for m in db.query(Match).filter(Match.division.in_(["boys_doubles", "girls_doubles", "girls_tenn_sgl", "girls_tenn_dbl"])).all():
+            db.delete(m)
+        for m in db.query(Match).filter(Match.division == "boys_singles").all():
+            m.division = "boys"
+        for m in db.query(Match).filter(Match.division.in_(["girls_singles", "girls_throwball"])).all():
+            m.division = "girls"
+        db.commit()
+
+    with SessionLocal() as db:
+        sync_circular_catalog(db)
+        assert db.get(SiteSetting, "catalog_version").value == CIRCULAR_CATALOG_VERSION
+
+    for (slug, div), expected_pairs in OFFICIAL_BRACKETS.items():
+        data = client.get(f"/api/events/{slug}/bracket?division={div}").json()
+        teams_by_id = {t["id"]: t["name"] for t in data["teams"]}
+        by_slot = {m["match_slot"]: m for m in data["matches"]}
+        for slot, exp_t1, exp_t2 in expected_pairs:
+            assert teams_by_id[by_slot[slot]["team1_id"]] == exp_t1
+            assert teams_by_id[by_slot[slot]["team2_id"]] == exp_t2

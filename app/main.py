@@ -59,9 +59,12 @@ from app.services import (
     CIRCULAR_CATALOG_VERSION,
     DEPARTMENT_OPTIONS,
     YEAR_OPTIONS,
+    allowed_bracket_divisions_for_event,
     allowed_divisions_for_event,
     compute_finance_summary,
     compute_top_team_stats_from_teams,
+    division_gender,
+    division_label,
     enable_rls_on_tables,
     ensure_event_bracket_slots,
     ensure_player_password,
@@ -73,6 +76,7 @@ from app.services import (
     get_setting,
     get_top_team_stats,
     is_finance_public,
+    normalize_bracket_division,
     normalize_division,
     seed_initial_data,
     set_player_team_role,
@@ -205,8 +209,8 @@ def _build_event_bracket_context(
     preloaded: bool = False,
     division: str | None = None,
 ) -> dict:
-    div = normalize_division(division, event.slug)
-    allowed_divisions = allowed_divisions_for_event(event.slug)
+    div = normalize_bracket_division(division, event.slug)
+    allowed_divisions = allowed_bracket_divisions_for_event(event.slug)
     div_teams = [t for t in event.teams if getattr(t, "division", "boys") == div]
     div_matches = [m for m in event.matches if getattr(m, "division", "boys") == div]
     if preloaded and len(div_matches) == len(BRACKET_SLOTS):
@@ -334,6 +338,7 @@ def _parse_extra(stat: TeamStat | None) -> dict:
 templates.env.globals["parse_photos"] = _parse_photos
 templates.env.globals["parse_extra"] = _parse_extra
 templates.env.globals["sort_team_players"] = sort_team_players
+templates.env.globals["division_label"] = division_label
 
 
 # =============================================================================
@@ -671,7 +676,7 @@ def api_event_bracket(slug: str, division: str = "", db: Session = Depends(get_d
     event = db.scalars(select(Event).where(Event.slug == slug)).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
-    div = normalize_division(division or None, event.slug)
+    div = normalize_bracket_division(division or None, event.slug)
     matches = sync_bracket_advancement(db, event.id, division=div)
     db.commit()
     div_teams = [t for t in event.teams if getattr(t, "division", "boys") == div]
@@ -681,7 +686,8 @@ def api_event_bracket(slug: str, division: str = "", db: Session = Depends(get_d
             "name": event.name,
             "slug": event.slug,
             "division": div,
-            "allowed_divisions": list(allowed_divisions_for_event(event.slug)),
+            "division_label": division_label(div),
+            "allowed_divisions": list(allowed_bracket_divisions_for_event(event.slug)),
         },
         "teams": [
             {
@@ -1244,11 +1250,12 @@ def admin_dashboard(
     events = db.scalars(select(Event).order_by(Event.display_order, Event.id)).all()
     selected_event = db.get(Event, event_id) if event_id else (events[0] if events else None)
     selected_division = (
-        normalize_division(division or None, selected_event.slug) if selected_event else "boys"
+        normalize_bracket_division(division or None, selected_event.slug) if selected_event else "boys"
     )
     allowed_divisions = (
-        allowed_divisions_for_event(selected_event.slug) if selected_event else ("boys", "girls")
+        allowed_bracket_divisions_for_event(selected_event.slug) if selected_event else ("boys", "girls")
     )
+    selected_gender = division_gender(selected_division)
     selected_teams = (
         [t for t in selected_event.teams if getattr(t, "division", "boys") == selected_division]
         if selected_event
@@ -1279,7 +1286,7 @@ def admin_dashboard(
             select(PlayerRegistration)
             .where(
                 PlayerRegistration.event_id == selected_event.id,
-                PlayerRegistration.gender == selected_division,
+                PlayerRegistration.gender == selected_gender,
             )
             .order_by(PlayerRegistration.team_id.is_not(None), PlayerRegistration.full_name)
         ).all()
@@ -1291,7 +1298,7 @@ def admin_dashboard(
     teams_by_event_division: dict[tuple[int, str], list[Team]] = {}
     for ev in events:
         for tm in ev.teams:
-            teams_by_event_division.setdefault((ev.id, tm.division), []).append(tm)
+            teams_by_event_division.setdefault((ev.id, division_gender(tm.division)), []).append(tm)
 
     ctx = _base_context(request, db, admin)
     ctx.update(
@@ -1301,6 +1308,7 @@ def admin_dashboard(
             "event_filter_id": event_id,
             "gender_filter": clean_gender_filter,
             "selected_division": selected_division,
+            "selected_gender": selected_gender,
             "allowed_divisions": allowed_divisions,
             "selected_teams": selected_teams,
             "msg": msg,
@@ -1315,7 +1323,7 @@ def admin_dashboard(
             "event_reg_counts": event_reg_counts,
             "teams_by_event": {ev.id: ev.teams for ev in events},
             "teams_by_event_division": teams_by_event_division,
-            "event_allowed_divisions": {ev.slug: allowed_divisions_for_event(ev.slug) for ev in events},
+            "event_allowed_divisions": {ev.slug: allowed_bracket_divisions_for_event(ev.slug) for ev in events},
             "active_slug": "admin",
         }
     )
@@ -1617,9 +1625,10 @@ async def admin_create_team(
     event = db.get(Event, event_id)
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
-    if division and not event_supports_gender(event.slug, division):
-        raise HTTPException(status_code=400, detail=f"{event.name} does not support {division} division.")
-    clean_div = normalize_division(division or None, event.slug)
+    if division and not event_supports_gender(event.slug, division_gender(division)):
+        raise HTTPException(status_code=400, detail=f"{event.name} does not support {division_label(division)} division.")
+    clean_div = normalize_bracket_division(division or None, event.slug)
+    eligible_gender = division_gender(clean_div)
     div_teams = [t for t in event.teams if t.division == clean_div]
     if len(div_teams) >= 8:
         old_team = (
@@ -1667,11 +1676,11 @@ async def admin_create_team(
 
     issued_notes: list[str] = []
     if requested_ids:
-        # Strictly filter to players registered for THIS event AND division only
+        # Strictly filter to players registered for THIS event AND gender division only
         eligible = db.scalars(
             select(PlayerRegistration).where(
                 PlayerRegistration.event_id == event.id,
-                PlayerRegistration.gender == clean_div,
+                PlayerRegistration.gender == eligible_gender,
                 PlayerRegistration.id.in_(requested_ids),
             )
         ).all()
@@ -1814,10 +1823,10 @@ def admin_assign_player(
                 status_code=400,
                 detail="Selected team does not belong to this player's registered event.",
             )
-        if candidate.division != reg.gender:
+        if division_gender(candidate.division) != reg.gender:
             raise HTTPException(
                 status_code=400,
-                detail=f"Cannot assign a {reg.gender.title()} player to a {candidate.division.title()} division team.",
+                detail=f"Cannot assign a {reg.gender.title()} player to a {division_label(candidate.division)} team.",
             )
         target_team = candidate
 
@@ -1915,7 +1924,7 @@ def admin_update_match(
     event = db.get(Event, event_id)
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
-    clean_div = normalize_division(division or None, event.slug)
+    clean_div = normalize_bracket_division(division or None, event.slug)
     matches = ensure_event_bracket_slots(db, event.id, division=clean_div)
     target = next((m for m in matches if m.match_slot == match_slot), None)
     if not target:

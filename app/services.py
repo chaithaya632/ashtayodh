@@ -51,11 +51,163 @@ EVENT_GENDER_ELIGIBILITY: dict[str, tuple[str, ...]] = {
     "athletics": ("boys", "girls"),
 }
 
-CIRCULAR_CATALOG_VERSION = "circular-2026-12-v3"
+BRACKET_DIVISIONS_BY_EVENT: dict[str, tuple[str, ...]] = {
+    "cricket": ("boys", "girls"),
+    "kabaddi": ("boys", "girls"),
+    "volleyball": ("boys",),
+    "badminton": ("boys_singles", "boys_doubles", "girls_singles", "girls_doubles"),
+    "carroms": ("boys_singles", "boys_doubles", "girls"),
+    "chess": ("boys", "girls"),
+    "throwball-tennikoit": ("girls_throwball", "girls_tenn_sgl", "girls_tenn_dbl"),
+    "athletics": ("boys", "girls"),
+}
+
+DIVISION_LABELS: dict[str, str] = {
+    "boys": "Boys",
+    "girls": "Girls",
+    "boys_singles": "Boys Singles",
+    "boys_doubles": "Boys Doubles",
+    "girls_singles": "Girls Singles",
+    "girls_doubles": "Girls Doubles",
+    "girls_throwball": "Girls Throwball",
+    "girls_tenn_sgl": "Tennikoit Singles",
+    "girls_tenn_dbl": "Tennikoit Doubles",
+}
+
+DEFAULT_BATCH_SQUADS: tuple[str, ...] = (
+    "2K22 MLT",
+    "2K23 MLT",
+    "2K24 MLT",
+    "2K25 MLT",
+    "2K23 AHS",
+    "2K24 AHS",
+    "2K25 AHS",
+    "Diploma",
+)
+
+# Official Knockout Fixtures & Quarter-Final Pairings (10/12/26 Boys & Girls Schedule PDFs)
+OFFICIAL_BRACKETS: dict[tuple[str, str], tuple[tuple[str, str, str], ...]] = {
+    # Boys Schedule PDF (8 brackets)
+    ("cricket", "boys"): (
+        ("R1_1", "2K24 AHS", "Diploma"),
+        ("R1_2", "2K23 AHS", "2K25 AHS"),
+        ("R1_3", "2K25 MLT", "2K24 MLT"),
+        ("R1_4", "2K23 MLT", "2K22 MLT"),
+    ),
+    ("volleyball", "boys"): (
+        ("R1_1", "2K24 AHS", "2K24 MLT"),
+        ("R1_2", "Diploma", "2K25 MLT"),
+        ("R1_3", "2K25 AHS", "2K23 MLT"),
+        ("R1_4", "2K22 MLT", "2K23 AHS"),
+    ),
+    ("kabaddi", "boys"): (
+        ("R1_1", "2K23 AHS", "2K25 AHS"),
+        ("R1_2", "Diploma", "2K23 MLT"),
+        ("R1_3", "2K24 MLT", "2K25 MLT"),
+        ("R1_4", "2K24 AHS", "2K22 MLT"),
+    ),
+    ("carroms", "boys_singles"): (
+        ("R1_1", "2K23 AHS", "2K24 AHS"),
+        ("R1_2", "2K25 AHS", "2K25 MLT"),
+        ("R1_3", "2K22 MLT", "2K23 MLT"),
+        ("R1_4", "Diploma", "2K24 MLT"),
+    ),
+    ("carroms", "boys_doubles"): (
+        ("R1_1", "2K24 MLT", "2K24 AHS"),
+        ("R1_2", "2K25 MLT", "2K23 AHS"),
+        ("R1_3", "2K22 MLT", "2K25 AHS"),
+        ("R1_4", "Diploma", "2K23 MLT"),
+    ),
+    ("chess", "boys"): (
+        ("R1_1", "2K22 MLT", "2K24 AHS"),
+        ("R1_2", "2K24 MLT", "Diploma"),
+        ("R1_3", "2K23 AHS", "2K23 MLT"),
+        ("R1_4", "2K25 MLT", "2K25 AHS"),
+    ),
+    ("badminton", "boys_singles"): (
+        ("R1_1", "2K23 MLT", "2K25 AHS"),
+        ("R1_2", "Diploma", "2K24 AHS"),
+        ("R1_3", "2K24 MLT", "2K25 MLT"),
+        ("R1_4", "2K23 AHS", "2K22 MLT"),
+    ),
+    ("badminton", "boys_doubles"): (
+        ("R1_1", "2K23 AHS", "Diploma"),
+        ("R1_2", "2K22 MLT", "2K25 AHS"),
+        ("R1_3", "2K25 MLT", "2K23 MLT"),
+        ("R1_4", "2K24 MLT", "2K24 AHS"),
+    ),
+    # Girls Schedule PDF (8 brackets; Girls Badminton Singles Slot #8 corrected to 2K24 AHS)
+    ("cricket", "girls"): (
+        ("R1_1", "2K24 MLT", "2K23 MLT"),
+        ("R1_2", "2K22 MLT", "Diploma"),
+        ("R1_3", "2K25 MLT", "2K25 AHS"),
+        ("R1_4", "2K24 AHS", "2K23 AHS"),
+    ),
+    ("kabaddi", "girls"): (
+        ("R1_1", "2K23 AHS", "2K25 MLT"),
+        ("R1_2", "2K23 MLT", "2K22 MLT"),
+        ("R1_3", "Diploma", "2K25 AHS"),
+        ("R1_4", "2K24 MLT", "2K24 AHS"),
+    ),
+    ("badminton", "girls_singles"): (
+        ("R1_1", "2K22 MLT", "2K25 MLT"),
+        ("R1_2", "2K24 MLT", "Diploma"),
+        ("R1_3", "2K23 AHS", "2K25 AHS"),
+        ("R1_4", "2K23 MLT", "2K24 AHS"),
+    ),
+    ("badminton", "girls_doubles"): (
+        ("R1_1", "2K24 AHS", "Diploma"),
+        ("R1_2", "2K23 MLT", "2K24 MLT"),
+        ("R1_3", "2K23 AHS", "2K25 MLT"),
+        ("R1_4", "2K25 AHS", "2K22 MLT"),
+    ),
+    ("throwball-tennikoit", "girls_throwball"): (
+        ("R1_1", "2K23 MLT", "2K22 MLT"),
+        ("R1_2", "2K24 MLT", "2K25 MLT"),
+        ("R1_3", "Diploma", "2K24 AHS"),
+        ("R1_4", "2K25 AHS", "2K23 AHS"),
+    ),
+    ("throwball-tennikoit", "girls_tenn_sgl"): (
+        ("R1_1", "2K22 MLT", "2K23 MLT"),
+        ("R1_2", "2K24 MLT", "2K24 AHS"),
+        ("R1_3", "Diploma", "2K25 MLT"),
+        ("R1_4", "2K25 AHS", "2K23 AHS"),
+    ),
+    ("throwball-tennikoit", "girls_tenn_dbl"): (
+        ("R1_1", "2K24 AHS", "2K25 AHS"),
+        ("R1_2", "2K23 MLT", "2K24 MLT"),
+        ("R1_3", "2K25 MLT", "Diploma"),
+        ("R1_4", "2K22 MLT", "2K23 AHS"),
+    ),
+    ("chess", "girls"): (
+        ("R1_1", "2K24 AHS", "2K23 MLT"),
+        ("R1_2", "2K25 MLT", "2K22 MLT"),
+        ("R1_3", "Diploma", "2K25 AHS"),
+        ("R1_4", "2K24 MLT", "2K23 AHS"),
+    ),
+}
+
+CIRCULAR_CATALOG_VERSION = "fixtures-2026-12-10-v4"
 
 
 def allowed_divisions_for_event(event_slug: str) -> tuple[str, ...]:
+    """Gender eligibility ('boys' / 'girls') used by Player Registration."""
     return EVENT_GENDER_ELIGIBILITY.get(event_slug, ("boys", "girls"))
+
+
+def allowed_bracket_divisions_for_event(event_slug: str) -> tuple[str, ...]:
+    """Bracket sub-divisions (including Singles/Doubles/Throwball/Tennikoit)."""
+    return BRACKET_DIVISIONS_BY_EVENT.get(event_slug, ("boys", "girls"))
+
+
+def division_gender(division: str | None) -> str:
+    clean = (division or "").strip().lower()
+    return "girls" if clean.startswith("girls") else "boys"
+
+
+def division_label(division: str | None) -> str:
+    clean = (division or "boys").strip().lower()
+    return DIVISION_LABELS.get(clean, clean.replace("_", " ").title())
 
 
 def event_supports_gender(event_slug: str, gender: str) -> bool:
@@ -69,6 +221,22 @@ def normalize_division(division: str | None, event_slug: str | None = None) -> s
     if clean in allowed:
         return clean
     return allowed[0]
+
+
+def normalize_bracket_division(division: str | None, event_slug: str | None = None) -> str:
+    clean = (division or "").strip().lower()
+    if event_slug:
+        allowed = allowed_bracket_divisions_for_event(event_slug)
+        if clean in allowed:
+            return clean
+        if clean in ("boys", "girls"):
+            first_match = next((d for d in allowed if division_gender(d) == clean), None)
+            if first_match:
+                return first_match
+        return allowed[0]
+    if clean in DIVISION_LABELS:
+        return clean
+    return "boys"
 
 
 YEAR_OPTIONS = [
@@ -235,7 +403,7 @@ def is_finance_public(db: Session) -> bool:
 def ensure_event_bracket_slots(
     db: Session, event_id: int, division: str = "boys"
 ) -> list[Match]:
-    div = normalize_division(division)
+    div = normalize_bracket_division(division)
     existing = {
         m.match_slot: m
         for m in db.scalars(
@@ -324,7 +492,7 @@ def get_semi_final_team_ids(
         Match.event_id == event_id, Match.round_name.in_(["semi", "final"])
     )
     if division:
-        stmt = stmt.where(Match.division == normalize_division(division))
+        stmt = stmt.where(Match.division == normalize_bracket_division(division))
     matches = db.scalars(stmt).all()
     return get_semi_final_team_ids_from_matches(matches)
 
@@ -382,9 +550,23 @@ def get_top_team_stats(
 
     stmt = select(Team).where(Team.event_id == event_id)
     if division:
-        stmt = stmt.where(Team.division == normalize_division(division))
+        stmt = stmt.where(Team.division == normalize_bracket_division(division))
     teams = db.scalars(stmt.options(selectinload(Team.stats), selectinload(Team.players))).all()
     return compute_top_team_stats_from_teams(teams)
+
+
+def _official_team_names_and_pairs(event_slug: str, div: str):
+    pairings = OFFICIAL_BRACKETS.get((event_slug, div))
+    if pairings:
+        names = [team_name for _, t1, t2 in pairings for team_name in (t1, t2)]
+        return names, pairings
+    fallback_pairings = (
+        ("R1_1", DEFAULT_BATCH_SQUADS[0], DEFAULT_BATCH_SQUADS[1]),
+        ("R1_2", DEFAULT_BATCH_SQUADS[2], DEFAULT_BATCH_SQUADS[3]),
+        ("R1_3", DEFAULT_BATCH_SQUADS[4], DEFAULT_BATCH_SQUADS[5]),
+        ("R1_4", DEFAULT_BATCH_SQUADS[6], DEFAULT_BATCH_SQUADS[7]),
+    )
+    return list(DEFAULT_BATCH_SQUADS), fallback_pairings
 
 
 def _seed_division_bracket(
@@ -393,8 +575,8 @@ def _seed_division_bracket(
     division: str,
     sample_scores: bool = False,
 ) -> list[Team]:
-    """Seed up to 8 teams + stats + 7 knockout bracket matches for a specific event division."""
-    div = normalize_division(division, event.slug)
+    """Seed 8 official batch teams + empty stats + 7 knockout bracket matches for a division."""
+    div = normalize_bracket_division(division, event.slug)
     existing_teams = db.scalars(
         select(Team).where(Team.event_id == event.id, Team.division == div).order_by(Team.id)
     ).all()
@@ -402,72 +584,135 @@ def _seed_division_bracket(
         ensure_event_bracket_slots(db, event.id, division=div)
         return existing_teams
 
-    dept_squads = [
-        "MLT Warriors",
-        "Cardiology Royals",
-        "Radiology Titans",
-        "Microbiology Strikers",
-        "Cathlab Challengers",
-        "Pathology Panthers",
-        "Pharmacology Falcons",
-        "Healthcare Spartans",
-    ]
-    div_label = "Boys" if div == "boys" else "Girls"
+    ordered_names, pairings = _official_team_names_and_pairs(event.slug, div)
+    div_name = division_label(div)
     ev_teams: list[Team] = []
-    for t_idx, base_name in enumerate(dept_squads, start=1):
+    by_name: dict[str, Team] = {}
+    for batch_name in ordered_names:
         team = Team(
             event_id=event.id,
             division=div,
-            name=f"{base_name} ({div_label})",
-            captain=f"Captain {t_idx} ({div_label})",
-            details=f"Official {div_label} squad entry for {event.name} — NRI College Intra Mural Tournament.",
+            name=batch_name,
+            captain="",
+            vice_captain="",
+            details=f"Official {div_name} batch squad — {batch_name} ({event.name}).",
             photos_json="[]",
         )
         db.add(team)
         ev_teams.append(team)
+        by_name[batch_name] = team
     db.flush()
 
-    stat_rows: list[TeamStat] = []
-    for t_idx, team in enumerate(ev_teams, start=1):
-        if sample_scores and div == "boys":
-            won = 2 if t_idx in (1, 3) else (1 if t_idx in (5, 7) else 0)
-            played = 2 if t_idx in (1, 3, 5, 7) else 1
-            lost = played - won
-            pts = won * 4
-            extra = {"Net Run Rate": f"+{(0.45 + won * 0.6):.2f}", "Top Performer": f"Player {t_idx}A"}
-        else:
-            played, won, lost, pts, extra = 0, 0, 0, 0, {}
-        stat_rows.append(
+    db.add_all(
+        [
             TeamStat(
                 team_id=team.id,
-                played=played,
-                won=won,
-                lost=lost,
-                points=pts,
-                extra_json=json.dumps(extra),
+                played=0,
+                won=0,
+                lost=0,
+                points=0,
+                extra_json="{}",
             )
-        )
-    db.add_all(stat_rows)
+            for team in ev_teams
+        ]
+    )
 
     matches = ensure_event_bracket_slots(db, event.id, division=div)
     slot_map = {m.match_slot: m for m in matches}
-    pairings = [("R1_1", 0, 1), ("R1_2", 2, 3), ("R1_3", 4, 5), ("R1_4", 6, 7)]
-    for slot, i1, i2 in pairings:
-        slot_map[slot].team1_id = ev_teams[i1].id
-        slot_map[slot].team2_id = ev_teams[i2].id
-        if sample_scores and div == "boys":
-            slot_map[slot].winner_id = ev_teams[i1].id
-            slot_map[slot].score = "164/4 vs 151/8"
-    if sample_scores and div == "boys":
-        slot_map["SF_1"].team1_id = ev_teams[0].id
-        slot_map["SF_1"].team2_id = ev_teams[2].id
-        slot_map["SF_1"].winner_id = ev_teams[0].id
-        slot_map["SF_1"].score = "178/5 vs 169/7"
-        slot_map["SF_2"].team1_id = ev_teams[4].id
-        slot_map["SF_2"].team2_id = ev_teams[6].id
-        slot_map["FINAL"].team1_id = ev_teams[0].id
+    for slot, t1_name, t2_name in pairings:
+        slot_map[slot].team1_id = by_name[t1_name].id
+        slot_map[slot].team2_id = by_name[t2_name].id
     db.flush()
     return ev_teams
+
+
+def _apply_official_bracket_migration(db: Session, event: Event, division: str) -> None:
+    """Safely upgrade seeded placeholder teams & Round 1 pairs to official schedule PDFs."""
+    from sqlalchemy.orm import selectinload
+
+    div = normalize_bracket_division(division, event.slug)
+    existing_teams = db.scalars(
+        select(Team)
+        .where(Team.event_id == event.id, Team.division == div)
+        .options(selectinload(Team.stats), selectinload(Team.players))
+        .order_by(Team.id)
+    ).all()
+    if not existing_teams:
+        _seed_division_bracket(db, event, div)
+        return
+
+    ordered_names, pairings = _official_team_names_and_pairs(event.slug, div)
+    div_name = division_label(div)
+    by_name: dict[str, Team] = {tm.name: tm for tm in existing_teams if tm.name in ordered_names}
+    reusable_placeholders = [
+        tm
+        for tm in existing_teams
+        if tm.name not in ordered_names and not tm.players and not tm.logo_url
+    ]
+
+    for batch_name in ordered_names:
+        if batch_name in by_name:
+            continue
+        if reusable_placeholders:
+            tm = reusable_placeholders.pop(0)
+            tm.name = batch_name
+            if tm.captain.startswith("Captain "):
+                tm.captain = ""
+            if tm.vice_captain.startswith("Vice-Captain "):
+                tm.vice_captain = ""
+            tm.details = f"Official {div_name} batch squad — {batch_name} ({event.name})."
+            if tm.stats:
+                try:
+                    extra = json.loads(tm.stats.extra_json or "{}")
+                except json.JSONDecodeError:
+                    extra = {}
+                if (
+                    isinstance(extra, dict)
+                    and (
+                        str(extra.get("Top Performer", "")).startswith("Player ")
+                        or str(extra.get("Top Scorer", "")).startswith("Player ")
+                        or (not tm.players and tm.stats.played <= 2 and tm.stats.won <= 2)
+                    )
+                ):
+                    tm.stats.played = 0
+                    tm.stats.won = 0
+                    tm.stats.lost = 0
+                    tm.stats.points = 0
+                    tm.stats.extra_json = "{}"
+            by_name[batch_name] = tm
+        else:
+            tm = Team(
+                event_id=event.id,
+                division=div,
+                name=batch_name,
+                captain="",
+                vice_captain="",
+                details=f"Official {div_name} batch squad — {batch_name} ({event.name}).",
+                photos_json="[]",
+            )
+            db.add(tm)
+            db.flush()
+            db.add(TeamStat(team_id=tm.id, played=0, won=0, lost=0, points=0, extra_json="{}"))
+            by_name[batch_name] = tm
+
+    db.flush()
+    matches = ensure_event_bracket_slots(db, event.id, division=div)
+    slot_map = {m.match_slot: m for m in matches}
+    demo_scores = {"", "164/4 vs 151/8", "178/5 vs 169/7"}
+    has_custom_scores = any((m.score or "").strip() not in demo_scores for m in matches)
+    if not has_custom_scores and all(m.team1_id is None or not any(tm.players for tm in existing_teams) for m in matches):
+        for slot, t1_name, t2_name in pairings:
+            slot_map[slot].team1_id = by_name[t1_name].id
+            slot_map[slot].team2_id = by_name[t2_name].id
+            slot_map[slot].score = ""
+            slot_map[slot].winner_id = None
+        for later_slot in ("SF_1", "SF_2", "FINAL"):
+            slot_map[later_slot].team1_id = None
+            slot_map[later_slot].team2_id = None
+            slot_map[later_slot].score = ""
+            slot_map[later_slot].winner_id = None
+        sync_bracket_advancement(db, event.id, division=div)
+    db.flush()
 
 
 def sync_circular_catalog(db: Session) -> None:
@@ -556,29 +801,37 @@ def sync_circular_catalog(db: Session) -> None:
 
     db.flush()
 
-    # Ensure single-gender Throwball & Tennikoit teams/matches sit cleanly under Girls division
-    tt_ev = by_slug.get("throwball-tennikoit")
-    if tt_ev:
-        for tm in db.scalars(select(Team).where(Team.event_id == tt_ev.id)).all():
-            tm.division = "girls"
-            if tm.name.startswith("Rana-Gatha"):
-                tm.name = tm.name.replace("Rana-Gatha", "Throwball & Tennikoit")
-            tm.details = "Official Girls division squad for Throwball (Seveners) & Tennikoit (Singles & Doubles)."
-        for m in db.scalars(select(Match).where(Match.event_id == tt_ev.id)).all():
-            m.division = "girls"
+    # Migrate legacy flat divisions onto Singles / Throwball primary sub-brackets cleanly
+    legacy_sub_map = {
+        "badminton": {"boys": "boys_singles", "girls": "girls_singles"},
+        "carroms": {"boys": "boys_singles"},
+        "throwball-tennikoit": {"girls": "girls_throwball", "boys": "girls_throwball"},
+    }
+    for slug, mapping in legacy_sub_map.items():
+        ev = by_slug.get(slug)
+        if not ev:
+            continue
+        for old_div, target_div in mapping.items():
+            has_target = db.scalars(
+                select(Team.id).where(Team.event_id == ev.id, Team.division == target_div)
+            ).first()
+            if has_target:
+                continue
+            for tm in db.scalars(select(Team).where(Team.event_id == ev.id, Team.division == old_div)).all():
+                tm.division = target_div
+                if tm.name.startswith("Rana-Gatha"):
+                    tm.name = tm.name.replace("Rana-Gatha", "Throwball & Tennikoit")
+                elif tm.name.startswith("Nritya"):
+                    tm.name = tm.name.replace("Nritya", "Carroms")
+            for m in db.scalars(select(Match).where(Match.event_id == ev.id, Match.division == old_div)).all():
+                m.division = target_div
+        db.flush()
 
-    carroms_ev = by_slug.get("carroms")
-    if carroms_ev:
-        for tm in db.scalars(select(Team).where(Team.event_id == carroms_ev.id)).all():
-            if tm.name.startswith("Nritya"):
-                tm.name = tm.name.replace("Nritya", "Carroms")
-                tm.details = "Official squad entry for Carroms (Singles & Doubles)."
-
-    # Seed any missing Boys/Girls divisions across all 8 circular events
+    # Apply all 16 official PDF schedules & batch squads across the 8 events
     for _, slug, _, _ in DEFAULT_EVENTS:
         ev = by_slug[slug]
-        for div in allowed_divisions_for_event(slug):
-            _seed_division_bracket(db, ev, div, sample_scores=(slug == "cricket"))
+        for div in allowed_bracket_divisions_for_event(slug):
+            _apply_official_bracket_migration(db, ev, div)
 
     # Update untouched Slide 1 caption to include 2023 AHS & MLS credit
     s1 = db.scalars(select(Slide).where(Slide.display_order == 1)).first()
@@ -693,8 +946,8 @@ def seed_initial_data(db: Session) -> None:
             )
             db.add(ev)
             db.flush()
-            for div in allowed_divisions_for_event(slug):
-                _seed_division_bracket(db, ev, div, sample_scores=(order == 1))
+            for div in allowed_bracket_divisions_for_event(slug):
+                _seed_division_bracket(db, ev, div, sample_scores=False)
         set_setting(db, "catalog_version", CIRCULAR_CATALOG_VERSION)
 
     db.commit()

@@ -5,7 +5,7 @@
     <img src="{{ team.logo_url }}" alt="{{ team.name }} logo" class="team-logo-md" loading="lazy" />
     {% endif %}
     <div style="min-width:0;">
-      <span class="arena-kicker">{{ event.name }} • {{ team.division|upper }} DIVISION • STATS</span>
+      <span class="arena-kicker">{{ event.name }} • {{ division_label(team.division)|upper }} • STATS</span>
       <h4>{{ team.name }}</h4>
       <div class="inspector-captain">
         Captain: {{ team.captain or "TBD" }}
@@ -25,7 +25,7 @@
 <div class="inspector-section-title" style="margin-top:10px;">Team Details</div>
 <div class="inspector-details-card">
   <div class="idc-grid">
-    <div class="idc-row"><span>Division</span><strong>{{ team.division|title }} Division</strong></div>
+    <div class="idc-row"><span>Category</span><strong>{{ division_label(team.division) }}</strong></div>
     <div class="idc-row"><span>Squad Players</span><strong>{{ team.players|length }} Registered</strong></div>
     <div class="idc-row"><span>Captain</span><strong>{{ team.captain or "TBD" }}</strong></div>
     <div class="idc-row"><span>Vice-Captain</span><strong>{{ team.vice_captain or "TBD" }}</strong></div>

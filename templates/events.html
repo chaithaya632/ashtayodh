@@ -23,7 +23,7 @@
       <p class="event-card-desc">{{ ev.description }}</p>
     </div>
     <div class="event-card-footer">
-      <span>{% if b and b.allowed_divisions|length > 1 %}Boys &amp; Girls (8 Teams Each){% elif b and b.active_division == 'girls' %}Girls Division (8 Teams){% else %}Boys Division (8 Teams){% endif %}</span>
+      <span>{% if b and b.allowed_divisions|length > 1 %}{{ b.allowed_divisions|length }} Brackets ({% for d in b.allowed_divisions %}{{ division_label(d) }}{% if not loop.last %}, {% endif %}{% endfor %}){% elif b %}{{ division_label(b.active_division) }} Only (8 Teams){% else %}8 Teams{% endif %}</span>
       <span>Bracket &amp; Teams →</span>
     </div>
   </a>

@@ -143,12 +143,12 @@
                           {% if b %}
                           <div class="nav-tree-flyout" role="region" aria-label="{{ ev.name }} Knockout Bracket Preview">
                             <div class="flyout-head">
-                              <strong>{{ ev.name }} ({{ b.active_division|title }}) — Transparent Tree Graph</strong>
-                              <span style="display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                                {% if b.allowed_divisions|length > 1 %}
-                                <a href="/events/{{ ev.slug }}?division=girls" class="btn btn-gold btn-sm" style="padding:2px 8px; font-size:11px;">Girls Bracket →</a>
-                                {% endif %}
-                                <span>Click any team on the tree</span>
+                              <strong>{{ ev.name }} ({{ division_label(b.active_division) }}) — Transparent Tree Graph</strong>
+                              <span style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                {% for div in b.allowed_divisions if div != b.active_division %}
+                                <a href="/events/{{ ev.slug }}?division={{ div }}" class="btn btn-gold btn-sm" style="padding:2px 7px; font-size:10.5px;">{{ division_label(div) }} →</a>
+                                {% endfor %}
+                                <span>Click any team</span>
                               </span>
                             </div>
                             <div class="flyout-split">
