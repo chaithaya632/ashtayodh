@@ -329,6 +329,23 @@ def get_semi_final_team_ids(
     return get_semi_final_team_ids_from_matches(matches)
 
 
+_ROLE_PRIORITY = {"captain": 0, "vice_captain": 1, "player": 2}
+
+
+def sort_team_players(players) -> list[PlayerRegistration]:
+    """Return squad members ordered Captain -> Vice-Captain -> Players."""
+    if not players:
+        return []
+    return sorted(
+        players,
+        key=lambda p: (
+            _ROLE_PRIORITY.get(getattr(p, "team_role", "player"), 2),
+            (getattr(p, "full_name", "") or "").lower(),
+            getattr(p, "id", 0) or 0,
+        ),
+    )
+
+
 def compute_top_team_stats_from_teams(teams: list[Team]) -> list[dict]:
     rows = []
     for team in teams:
@@ -351,6 +368,7 @@ def compute_top_team_stats_from_teams(teams: list[Team]) -> list[dict]:
                 "lost": lost,
                 "points": points,
                 "extra": extra,
+                "players": sort_team_players(getattr(team, "players", None)),
             }
         )
     rows.sort(key=lambda r: (-r["points"], -r["won"], r["played"], r["team"].name.lower()))
@@ -365,7 +383,7 @@ def get_top_team_stats(
     stmt = select(Team).where(Team.event_id == event_id)
     if division:
         stmt = stmt.where(Team.division == normalize_division(division))
-    teams = db.scalars(stmt.options(selectinload(Team.stats))).all()
+    teams = db.scalars(stmt.options(selectinload(Team.stats), selectinload(Team.players))).all()
     return compute_top_team_stats_from_teams(teams)
 
 

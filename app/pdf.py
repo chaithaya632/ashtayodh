@@ -10,6 +10,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.models import Event, Team
+from app.services import sort_team_players
 
 
 def build_team_stats_pdf(
@@ -96,6 +97,8 @@ def build_team_stats_pdf(
         ["Category", f"{escape(team.division.title())} Division"],
         ["Captain", escape(team.captain or "-")],
         ["Vice-Captain", escape(team.vice_captain or "-")],
+        ["Team Details", Paragraph(escape(team.details or "-"), styles["Normal"])],
+        ["Squad Players", str(len(team.players))],
         ["Matches Played", str(played)],
         ["Won", str(won)],
         ["Lost", str(lost)],
@@ -161,7 +164,7 @@ def build_team_stats_pdf(
         story.append(Paragraph(f"3. Registered Squad Roster — {escape(team.name)}", section_style))
         role_labels = {"captain": "Captain", "vice_captain": "Vice-Captain", "player": "Player"}
         squad_rows = [["Roll No", "Player Name", "Year / Dept", "Role", "Event Spec"]]
-        for p in team.players:
+        for p in sort_team_players(team.players):
             squad_rows.append(
                 [
                     escape(p.roll_no),

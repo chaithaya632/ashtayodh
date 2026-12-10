@@ -1109,9 +1109,87 @@ h1, h2, h3, h4, .serif {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 210px;
-  overflow-y: auto;
   margin-bottom: 8px;
+}
+
+.inspector-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.inspector-details-card {
+  background: var(--sand);
+  border: 1px solid var(--taupe);
+  border-radius: 10px;
+  padding: 9px 11px;
+  margin-bottom: 10px;
+}
+.idc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin-bottom: 6px;
+}
+.idc-row {
+  display: flex;
+  flex-direction: column;
+  font-size: 11.5px;
+  line-height: 1.3;
+  min-width: 0;
+}
+.idc-row span {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--terracotta);
+  font-weight: 700;
+}
+.idc-row strong {
+  color: var(--maroon);
+  word-break: break-word;
+}
+.idc-note {
+  margin: 0;
+  padding-top: 6px;
+  border-top: 1px solid rgba(190, 139, 118, 0.55);
+  font-size: 12px;
+  color: var(--espresso);
+}
+.inspector-top-sub {
+  font-size: 10.5px;
+  color: var(--espresso);
+  opacity: 0.85;
+  margin-top: 2px;
+}
+.mini-squad-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.mini-player-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px 2px 2px;
+  border-radius: 999px;
+  background: var(--sand);
+  border: 1px solid var(--taupe);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--maroon);
+  max-width: 100%;
+}
+.player-avatar-xs {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--gold);
+  background: var(--ivory);
+  flex-shrink: 0;
+  font-size: 10px;
 }
 
 .squad-chip {
@@ -1172,6 +1250,11 @@ h1, h2, h3, h4, .serif {
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 12px;
 }
+.squad-roster-grid.is-compact {
+  grid-template-columns: 1fr;
+  gap: 7px;
+  margin-bottom: 10px;
+}
 .squad-player-card {
   display: flex;
   align-items: center;
@@ -1180,6 +1263,44 @@ h1, h2, h3, h4, .serif {
   border-radius: 12px;
   background: var(--sand);
   border: 1px solid var(--taupe);
+}
+.squad-player-card.is-compact {
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+}
+.player-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.player-card-name {
+  color: var(--maroon);
+  font-size: 13px;
+}
+.player-card-roll {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--terracotta);
+  margin-top: 2px;
+}
+.player-card-spec {
+  font-size: 11.5px;
+  color: var(--espresso);
+  font-weight: 600;
+  margin-top: 2px;
+}
+.role-player {
+  background: rgba(88, 24, 24, 0.12);
+  color: var(--maroon);
+  border: 1px solid var(--taupe);
+}
+.roster-empty-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--espresso);
+  opacity: 0.85;
 }
 .player-photo-upload-row {
   display: flex;

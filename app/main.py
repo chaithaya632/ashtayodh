@@ -77,6 +77,7 @@ from app.services import (
     seed_initial_data,
     set_player_team_role,
     set_setting,
+    sort_team_players,
     sync_bracket_advancement,
     sync_circular_catalog,
     sync_team_leadership,
@@ -332,6 +333,7 @@ def _parse_extra(stat: TeamStat | None) -> dict:
 
 templates.env.globals["parse_photos"] = _parse_photos
 templates.env.globals["parse_extra"] = _parse_extra
+templates.env.globals["sort_team_players"] = sort_team_players
 
 
 # =============================================================================
@@ -539,7 +541,11 @@ def download_team_stats_pdf(
     if not pdf_rate_limiter.check_and_record(ip):
         raise HTTPException(status_code=429, detail="Too many PDF requests. Please wait a minute.")
     event = db.scalars(select(Event).where(Event.slug == slug)).first()
-    team = db.get(Team, team_id)
+    team = db.scalars(
+        select(Team)
+        .where(Team.id == team_id)
+        .options(selectinload(Team.stats), selectinload(Team.players))
+    ).first()
     if not event or not team or team.event_id != event.id:
         raise HTTPException(status_code=404, detail="Team not found.")
     top_stats = get_top_team_stats(db, event.id, division=team.division)
@@ -708,30 +714,58 @@ def api_event_bracket(slug: str, division: str = "", db: Session = Depends(get_d
 @app.get("/api/events/{slug}/teams/{team_id}/stats")
 def api_team_stats(slug: str, team_id: int, db: Session = Depends(get_db)):
     event = db.scalars(select(Event).where(Event.slug == slug)).first()
-    team = db.get(Team, team_id)
+    team = db.scalars(
+        select(Team)
+        .where(Team.id == team_id)
+        .options(selectinload(Team.stats), selectinload(Team.players))
+    ).first()
     if not event or not team or team.event_id != event.id:
         raise HTTPException(status_code=404, detail="Team not found.")
     st = team.stats
     top_stats = get_top_team_stats(db, event.id, division=team.division)
+    ordered_players = sort_team_players(team.players)
     return {
         "team": {
             "id": team.id,
             "name": team.name,
+            "division": team.division,
             "captain": team.captain,
+            "vice_captain": team.vice_captain,
+            "details": team.details,
+            "logo_url": team.logo_url,
             "played": st.played if st else 0,
             "won": st.won if st else 0,
             "lost": st.lost if st else 0,
             "points": st.points if st else 0,
             "extra": _parse_extra(st),
+            "players": [
+                {
+                    "id": p.id,
+                    "roll_no": p.roll_no,
+                    "full_name": p.full_name,
+                    "year": p.year,
+                    "department": p.department,
+                    "gender": p.gender,
+                    "player_spec": p.player_spec,
+                    "secondary_spec": p.secondary_spec,
+                    "team_role": p.team_role,
+                    "photo_url": p.photo_url,
+                }
+                for p in ordered_players
+            ],
         },
         "top_teams": [
             {
                 "team_id": item["team"].id,
                 "name": item["team"].name,
+                "captain": item["team"].captain,
+                "vice_captain": item["team"].vice_captain,
+                "details": item["team"].details,
                 "played": item["played"],
                 "won": item["won"],
                 "lost": item["lost"],
                 "points": item["points"],
+                "player_count": len(item.get("players", [])),
             }
             for item in top_stats
         ],

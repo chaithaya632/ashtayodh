@@ -1,24 +1,58 @@
-<div class="squad-roster-grid">
-  {% for p in team.players %}
-  <div class="squad-player-card">
+{% set ordered_players = sort_team_players(team.players) %}
+{% if ordered_players %}
+<div class="squad-roster-grid{% if roster_compact %} is-compact{% endif %}">
+  {% for p in ordered_players %}
+  <div class="squad-player-card{% if roster_compact %} is-compact{% endif %}">
     {% if p.photo_url %}
-    <img src="{{ p.photo_url }}" alt="{{ p.full_name }}" class="player-avatar player-avatar-lg" loading="lazy" />
+    <img src="{{ p.photo_url }}" alt="{{ p.full_name }}" class="player-avatar{% if not roster_compact %} player-avatar-lg{% endif %}" loading="lazy" />
     {% else %}
-    <span class="player-avatar player-avatar-lg player-avatar-fallback" aria-hidden="true">{{ p.full_name[:1]|upper }}</span>
+    <span class="player-avatar{% if not roster_compact %} player-avatar-lg{% endif %} player-avatar-fallback" aria-hidden="true">{{ p.full_name[:1]|upper }}</span>
     {% endif %}
     <div style="min-width:0; flex:1;">
-      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-        <strong style="color:var(--maroon);">{{ p.full_name }}</strong>
+      <div class="player-card-head">
+        <strong class="player-card-name">#{{ loop.index }} {{ p.full_name }}</strong>
         {% if p.team_role == 'captain' %}
         <em class="role-tag role-cap">Captain</em>
         {% elif p.team_role == 'vice_captain' %}
         <em class="role-tag role-vc">Vice-Captain</em>
+        {% else %}
+        <em class="role-tag role-player">Player</em>
         {% endif %}
       </div>
-      <div style="font-size:12px; font-weight:700; color:var(--terracotta); margin-top:2px;">{{ p.roll_no }}</div>
-      <div style="font-size:12px; color:var(--espresso); margin-top:2px;">{{ p.year }} • {{ p.department }}</div>
-      <div style="font-size:12px; color:var(--maroon); font-weight:600; margin-top:2px;">{{ p.player_spec }}</div>
+      <div class="player-card-roll">{{ p.roll_no }} • {{ p.year }} • {{ p.department }}</div>
+      <div class="player-card-spec">{{ p.player_spec }}{% if p.secondary_spec %} • {{ p.secondary_spec }}{% endif %}</div>
     </div>
   </div>
   {% endfor %}
 </div>
+{% else %}
+  {% if team.captain or team.vice_captain %}
+  <div class="squad-roster-grid{% if roster_compact %} is-compact{% endif %}">
+    {% if team.captain %}
+    <div class="squad-player-card{% if roster_compact %} is-compact{% endif %}">
+      <span class="player-avatar{% if not roster_compact %} player-avatar-lg{% endif %} player-avatar-fallback" aria-hidden="true">{{ team.captain[:1]|upper }}</span>
+      <div style="min-width:0; flex:1;">
+        <div class="player-card-head">
+          <strong class="player-card-name">{{ team.captain }}</strong>
+          <em class="role-tag role-cap">Captain</em>
+        </div>
+        <div class="player-card-spec">{{ team.division|title }} Division Leadership</div>
+      </div>
+    </div>
+    {% endif %}
+    {% if team.vice_captain %}
+    <div class="squad-player-card{% if roster_compact %} is-compact{% endif %}">
+      <span class="player-avatar{% if not roster_compact %} player-avatar-lg{% endif %} player-avatar-fallback" aria-hidden="true">{{ team.vice_captain[:1]|upper }}</span>
+      <div style="min-width:0; flex:1;">
+        <div class="player-card-head">
+          <strong class="player-card-name">{{ team.vice_captain }}</strong>
+          <em class="role-tag role-vc">Vice-Captain</em>
+        </div>
+        <div class="player-card-spec">{{ team.division|title }} Division Leadership</div>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+  <p class="roster-empty-note">Drafted registered players and their profile photos will appear here once assigned by Admin.</p>
+{% endif %}

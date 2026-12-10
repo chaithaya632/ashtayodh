@@ -8,7 +8,7 @@
     <img src="{{ team.logo_url }}" alt="{{ team.name }} logo" class="team-logo-md" />
     {% endif %}
     <div>
-      <h2>{{ team.name }} — Statistics</h2>
+      <h2>{{ team.name }} — Team Details &amp; Statistics</h2>
       <p class="section-sub">
         {{ event.name }} ({{ team.division|title }} Division) • Captain: {{ team.captain or "TBD" }}
         {% if team.vice_captain %}• Vice-Captain: {{ team.vice_captain }}{% endif %}
@@ -17,6 +17,7 @@
   </div>
   <div style="display:flex; gap:10px; flex-wrap:wrap;">
     <a href="/events/{{ event.slug }}?division={{ team.division }}" class="btn btn-ghost btn-sm">← Bracket</a>
+    <a href="/events/{{ event.slug }}/teams/{{ team.id }}" class="btn btn-ghost btn-sm">Team Details →</a>
     <a href="/events/{{ event.slug }}/teams/{{ team.id }}/stats.pdf" class="btn btn-gold">
       Download PDF
     </a>
@@ -24,14 +25,22 @@
 </div>
 
 <div class="split-2col">
-  <!-- Team Statistics -->
+  <!-- Team Details & Statistics -->
   <div class="glass-panel glass-table-wrap">
-    <h3 class="panel-heading">Team Statistics</h3>
+    <h3 class="panel-heading">Team Details &amp; Statistics</h3>
     <table class="glass-table">
       <tbody>
         <tr>
           <th>Team Name</th>
           <td><strong>{{ team.name }}</strong></td>
+        </tr>
+        <tr>
+          <th>Division</th>
+          <td>{{ team.division|title }} Division</td>
+        </tr>
+        <tr>
+          <th>Team Details</th>
+          <td>{{ team.details or "Official participating squad." }}</td>
         </tr>
         <tr>
           <th>Captain</th>
@@ -40,6 +49,10 @@
         <tr>
           <th>Vice-Captain</th>
           <td>{{ team.vice_captain or "-" }}</td>
+        </tr>
+        <tr>
+          <th>Squad Players</th>
+          <td><strong>{{ team.players|length }}</strong> Registered Player{{ "" if team.players|length == 1 else "s" }}</td>
         </tr>
         <tr>
           <th>Matches Played</th>
@@ -65,16 +78,28 @@
         {% endfor %}
       </tbody>
     </table>
+
+    {% set team_photos = parse_photos(team) %}
+    {% if team_photos %}
+    <div style="margin-top:14px;">
+      <div class="inspector-section-title">Team Gallery Photos</div>
+      <div class="inspector-photos">
+        {% for p in team_photos %}
+        <img src="{{ p }}" alt="{{ team.name }} photo {{ loop.index }}" loading="lazy" />
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
   </div>
 
-  <!-- Top Team Statistics -->
+  <!-- Top Team Statistics (With Team Details & Player Small Profiles) -->
   <div class="glass-panel glass-table-wrap">
     <h3 class="panel-heading">Top Team Statistics ({{ event.name }})</h3>
     <table class="glass-table">
       <thead>
         <tr>
           <th>#</th>
-          <th>Team</th>
+          <th>Team, Details &amp; Players</th>
           <th>Played</th>
           <th>Won</th>
           <th>Lost</th>
@@ -90,6 +115,24 @@
               {% if row.team.logo_url %}<img src="{{ row.team.logo_url }}" alt="" class="team-logo-xs" loading="lazy" />{% endif %}
               <span>{{ row.team.name }}</span>
             </a>
+            <div class="inspector-top-sub">
+              Captain: {{ row.team.captain or "TBD" }}{% if row.team.vice_captain %} • VC: {{ row.team.vice_captain }}{% endif %}
+              {% if row.team.details %} — {{ row.team.details }}{% endif %}
+            </div>
+            {% if row.players %}
+            <div class="mini-squad-strip">
+              {% for mp in row.players %}
+              <span class="mini-player-pill" title="{{ mp.full_name }} • {{ mp.roll_no }} • {{ mp.player_spec }}">
+                {% if mp.photo_url %}
+                <img src="{{ mp.photo_url }}" alt="{{ mp.full_name }}" class="player-avatar-xs" loading="lazy" />
+                {% else %}
+                <span class="player-avatar-xs player-avatar-fallback" aria-hidden="true">{{ mp.full_name[:1]|upper }}</span>
+                {% endif %}
+                <span>{{ mp.full_name }}{% if mp.team_role == 'captain' %} (C){% elif mp.team_role == 'vice_captain' %} (VC){% endif %}</span>
+              </span>
+              {% endfor %}
+            </div>
+            {% endif %}
           </td>
           <td>{{ row.played }}</td>
           <td>{{ row.won }}</td>
@@ -103,11 +146,7 @@
 </div>
 
 <div class="glass-panel" style="padding: 24px; margin-top: 22px;">
-  <h3 class="panel-heading">Squad Roster &amp; Player Photos ({{ team.players|length }})</h3>
-  {% if team.players %}
-    {% include "partials/squad_roster_grid.html" %}
-  {% else %}
-  <p style="margin:0; color:var(--espresso);">Drafted players and their photos will appear here once assigned to this team.</p>
-  {% endif %}
+  <h3 class="panel-heading">Every Player &amp; Small Profile Photo ({{ team.players|length }})</h3>
+  {% include "partials/squad_roster_grid.html" %}
 </div>
 {% endblock %}

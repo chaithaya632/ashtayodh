@@ -38,10 +38,6 @@
 
 <div class="glass-panel" style="padding: 24px;">
   <h3 class="panel-heading">Registered Squad Roster ({{ team.players|length }})</h3>
-  {% if team.players %}
-    {% include "partials/squad_roster_grid.html" %}
-  {% else %}
-  <p style="margin:0; color:var(--espresso);">Official department squad details shown above. Players drafted by Admin will appear here.</p>
-  {% endif %}
+  {% include "partials/squad_roster_grid.html" %}
 </div>
 {% endblock %}

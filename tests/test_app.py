@@ -731,3 +731,120 @@ def test_admin_tab_ai_enhance_endpoint_and_ui(client: TestClient, monkeypatch: p
     assert "key=" not in calls[1]["url"]
     assert "system_instruction" in calls[1]["json"]
     assert "generationConfig" not in calls[1]["json"]
+
+
+def test_stats_show_team_details_and_every_player_small_profile(client: TestClient):
+    def _sample_png(color: tuple[int, int, int]) -> bytes:
+        buf = io.BytesIO()
+        Image.new("RGB", (140, 140), color=color).save(buf, format="PNG")
+        return buf.getvalue()
+
+    registrations = [
+        ("23MLT101", "Vikram Sai", "Right-Hand Batsman", (144, 39, 36)),
+        ("23MLT102", "Suresh Babu", "Left-Arm Fast Bowler", (216, 168, 88)),
+        ("23MLT103", "Kalyan Kumar", "Wicketkeeper Batsman", (82, 45, 37)),
+    ]
+    photo_urls: list[str] = []
+    for roll_no, full_name, spec, color in registrations:
+        resp = client.post(
+            "/player/register/cricket",
+            data={
+                "gender": "boys",
+                "roll_no": roll_no,
+                "full_name": full_name,
+                "year": "B.Sc. 2nd Year",
+                "department": "B.Sc. (MLT)",
+                "player_spec": spec,
+                "secondary_spec": "Fielding Specialist",
+            },
+            files={"photo": (f"{roll_no}.png", _sample_png(color), "image/png")},
+        )
+        assert resp.status_code == 201
+        m = re.search(r"/uploads/players/[a-f0-9]+\.webp", resp.text)
+        assert m is not None
+        photo_urls.append(m.group(0))
+
+    csrf = _login_and_get_csrf(client)
+    events = client.get("/api/events").json()
+    cricket_ev = next(e for e in events if e["slug"] == "cricket")
+
+    # Find registered player IDs from Cricket Boys create wizard
+    wiz = client.get(f"/admin?section=events&create_step=2&event_id={cricket_ev['id']}&division=boys")
+    assert wiz.status_code == 200
+    pid_matches = re.findall(r'name="player_ids"\s+value="(\d+)"', wiz.text)
+    assert len(pid_matches) >= 3
+
+    boys_bracket = client.get("/api/events/cricket/bracket?division=boys").json()
+    seeded_team_id = boys_bracket["teams"][0]["id"]
+    drop_team_id = boys_bracket["teams"][-1]["id"]
+    client.post(f"/admin/teams/{drop_team_id}/delete", data={"csrf_token": csrf}, follow_redirects=False)
+
+    create_resp = client.post(
+        f"/admin/events/{cricket_ev['id']}/teams/create",
+        data={
+            "division": "boys",
+            "name": "MLT Conquerors XI",
+            "details": "B.Sc. MLT 2nd Year Boys Official Squad — Courtyard Ground",
+            "captain_player_id": pid_matches[0],
+            "vice_captain_player_id": pid_matches[1],
+            "player_ids": pid_matches[:3],
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert create_resp.status_code == 303
+
+    created_team = next(
+        t for t in client.get("/api/events/cricket/bracket?division=boys").json()["teams"]
+        if t["name"] == "MLT Conquerors XI"
+    )
+    tid = created_team["id"]
+
+    # 1. Partial Stats Inspector (tree graph / flyout) shows Team Details + all 3 players + small profile photos
+    partial = client.get(f"/partials/events/cricket/teams/{tid}/stats")
+    assert partial.status_code == 200
+    assert "Team Details" in partial.text
+    assert "B.Sc. MLT 2nd Year Boys Official Squad — Courtyard Ground" in partial.text
+    assert "All Players &amp; Small Profiles (3)" in partial.text
+    for _, full_name, spec, _ in registrations:
+        assert full_name in partial.text
+        assert spec in partial.text
+    for photo_url in photo_urls:
+        assert photo_url in partial.text
+        assert f'src="{photo_url}"' in partial.text
+
+    # 2. Full Team Stats page includes Team Details, Every Player Small Profile, and Top Team mini strip
+    full_stats = client.get(f"/events/cricket/teams/{tid}/stats")
+    assert full_stats.status_code == 200
+    assert "Team Details &amp; Statistics" in full_stats.text
+    assert "B.Sc. MLT 2nd Year Boys Official Squad — Courtyard Ground" in full_stats.text
+    assert "Every Player &amp; Small Profile Photo (3)" in full_stats.text
+    for roll_no, full_name, spec, _ in registrations:
+        assert roll_no in full_stats.text
+        assert full_name in full_stats.text
+        assert spec in full_stats.text
+    for photo_url in photo_urls:
+        assert photo_url in full_stats.text
+
+    # 3. Stats JSON API exposes details + ordered players with photo_url (Captain -> Vice-Captain -> Player)
+    api_stats = client.get(f"/api/events/cricket/teams/{tid}/stats")
+    assert api_stats.status_code == 200
+    payload = api_stats.json()
+    assert payload["team"]["details"] == "B.Sc. MLT 2nd Year Boys Official Squad — Courtyard Ground"
+    api_players = payload["team"]["players"]
+    assert len(api_players) == 3
+    assert api_players[0]["team_role"] == "captain"
+    assert api_players[1]["team_role"] == "vice_captain"
+    assert api_players[2]["team_role"] == "player"
+    assert all(p["photo_url"].startswith("/uploads/players/") for p in api_players)
+
+    # 4. Stats PDF compiles cleanly with Team Details & ordered squad
+    pdf = client.get(f"/events/cricket/teams/{tid}/stats.pdf")
+    assert pdf.status_code == 200
+    assert pdf.content.startswith(b"%PDF-")
+
+    # 5. Seeded team without drafted players still renders Team Details + leadership fallback in stats
+    seeded_partial = client.get(f"/partials/events/cricket/teams/{seeded_team_id}/stats")
+    assert seeded_partial.status_code == 200
+    assert "Team Details" in seeded_partial.text
+    assert "All Players &amp; Small Profiles (0)" in seeded_partial.text
