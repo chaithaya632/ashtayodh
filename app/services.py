@@ -1083,3 +1083,77 @@ def sync_team_leadership(db: Session, team: Team) -> None:
     else:
         team.vice_captain = ""
     db.flush()
+
+
+# Single source of truth for the 2-member development team promotion across UI pages
+DEVELOPER_TEAM: tuple[dict, ...] = (
+    {
+        "id": "talari-harsha",
+        "name": "Talari Harsha Vardhan Babu",
+        "role": "Software • AI • Full Stack Engineer",
+        "badge": "Featured Team Lead",
+        "featured": True,
+        "education": "B.Tech CSE (2022–2026) • JNTU Gurajada Vizianagaram (JNTUGV)",
+        "summary": (
+            "Full-stack software and AI engineer experienced in React.js, Python, Java, "
+            "Supabase PostgreSQL/Storage, REST APIs, Gemini AI workflows, and YOLOv8/OpenCV systems."
+        ),
+        "portfolio": "https://www.talariharsha.in/",
+        "portfolio_label": "talariharsha.in",
+        "email": "harshavardhantalari6@gmail.com",
+        "phone": "+91 8309558941",
+        "tel": "+918309558941",
+        "github": "https://github.com/harshavardhantalari6-source",
+        "linkedin": "https://www.linkedin.com/in/talari-harsha-vardhan-1176b7384",
+        "skills": (
+            "Python",
+            "Java",
+            "JavaScript (ES6+)",
+            "React.js",
+            "Supabase",
+            "PostgreSQL / MySQL",
+            "Gemini LLM APIs",
+            "YOLOv8 & OpenCV",
+        ),
+        "highlights": (
+            "Wildlife Population Intelligence System — Cloud-backed Supabase PostgreSQL, Storage & Gemini AI workflows",
+            "CrackIt AI — AI-powered learning, assessment & adaptive prompt workflow platform",
+            "SmartPark Vision — Real-time parking slot detection using YOLOv8, OpenCV & Flask",
+            "Student Study Chatbot, Attendance & Alumni Management full-stack web platforms",
+        ),
+    },
+    {
+        "id": "medisetti-chaitanya",
+        "name": "Medisetti Chaitanya Swamy",
+        "role": "Application Security • Security Engineering • Secure API Development",
+        "badge": "Co-Developer • AppSec",
+        "featured": False,
+        "education": "B.Tech CSE (2024–2028) • Avanthi Institute of Engineering & Technology",
+        "summary": (
+            "Application security and backend engineer specializing in FastAPI, SQLAlchemy ORM, "
+            "hardened REST APIs, Argon2 authentication, OWASP Top 10 defenses, and automated pytest security testing."
+        ),
+        "portfolio": "https://medisetti-chaitanya-swamy.vercel.app",
+        "portfolio_label": "medisetti-chaitanya-swamy.vercel.app",
+        "email": "swamys50047@gmail.com",
+        "phone": "+91 8978123879",
+        "tel": "+918978123879",
+        "github": "https://github.com/chaithaya632",
+        "linkedin": "https://www.linkedin.com/in/chaitanya-swamy-medisetty-707427332",
+        "skills": (
+            "FastAPI & Python",
+            "SQLAlchemy & PostgreSQL",
+            "OWASP Top 10 & Burp Suite",
+            "Argon2 & CSRF / CSP",
+            "Next.js & TypeScript",
+            "pytest & Docker",
+            "Wireshark & Nmap",
+        ),
+        "highlights": (
+            "ASHTAYODH — FastAPI, Supabase & ReportLab tournament portal with Argon2 & PostgreSQL RLS",
+            "EMAILSHIELD INDIA — SIH 2026 Team Leader; AI-powered email forensics across 1,184 samples",
+            "NEXUS (nexus-i) — Modular security assessment & pentest orchestration framework",
+            "Avanthi Cricket Championship — Real-time auction portal (884/884 Vitest tests passing)",
+        ),
+    },
+)

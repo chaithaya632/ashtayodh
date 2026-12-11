@@ -1103,6 +1103,180 @@ h1, h2, h3, h4, .serif {
 .footer-bottom { padding-top: 12px; border-top: 1px solid rgba(254, 187, 96, 0.32); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--taupe); }
 
 /* ==========================================================================
+   2-Member Development Team Promotion Cards (Homepage, /developers & Footer)
+   ========================================================================== */
+.dev-team-band.is-footer {
+  margin: 14px 0 16px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(254, 187, 96, 0.34);
+}
+.dev-band-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.dev-team-kicker {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--terracotta);
+  margin-bottom: 3px;
+}
+.site-footer .dev-team-kicker { color: var(--gold); }
+.dev-band-title { margin: 0; color: var(--maroon); font-size: 20px; }
+.site-footer .dev-band-title { color: var(--ivory); font-size: 15.5px; }
+.dev-band-sub { margin: 4px 0 0; font-size: 12.5px; color: var(--espresso); }
+.site-footer .dev-band-sub { color: var(--sand); opacity: 0.92; font-size: 12px; }
+
+.dev-team-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 820px) { .dev-team-grid { grid-template-columns: 1fr; } }
+
+.dev-card {
+  background: var(--sand);
+  border: 1.5px solid var(--taupe);
+  border-radius: 12px;
+  padding: 13px 15px;
+  color: var(--espresso);
+}
+.dev-card.is-featured {
+  background: linear-gradient(145deg, rgba(255, 251, 239, 0.96), rgba(254, 229, 199, 0.96));
+  border: 2px solid var(--gold);
+  box-shadow: 0 10px 26px rgba(144, 39, 36, 0.18), 0 0 0 1px rgba(254, 187, 96, 0.55);
+}
+.site-footer .dev-card {
+  background: rgba(255, 251, 239, 0.08);
+  border-color: rgba(254, 187, 96, 0.28);
+  color: var(--ivory);
+}
+.site-footer .dev-card.is-featured {
+  background: linear-gradient(145deg, rgba(254, 187, 96, 0.18), rgba(144, 39, 36, 0.52));
+  border: 2px solid var(--gold);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+}
+.dev-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dev-member-tag {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(144, 39, 36, 0.12);
+  color: var(--maroon);
+  border: 1px solid var(--taupe);
+  margin-bottom: 4px;
+}
+.dev-member-tag.is-featured {
+  background: var(--gold);
+  color: var(--espresso);
+  border-color: var(--ivory);
+}
+.site-footer .dev-member-tag:not(.is-featured) {
+  background: rgba(255, 251, 239, 0.14);
+  color: var(--sand);
+  border-color: rgba(254, 187, 96, 0.32);
+}
+.dev-card-name { margin: 0; font-size: 15px; color: var(--maroon); }
+.site-footer .dev-card-name { color: var(--ivory); font-size: 14px; }
+.site-footer .dev-card.is-featured .dev-card-name { color: var(--gold); }
+.dev-card-role { font-size: 11.5px; font-weight: 600; color: var(--terracotta); margin-top: 2px; }
+.site-footer .dev-card-role { color: var(--sand); font-size: 11px; opacity: 0.9; }
+.dev-card-summary { margin: 8px 0 10px; font-size: 12.5px; color: var(--espresso); }
+
+.dev-links-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.dev-contact-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  background: var(--ivory);
+  color: var(--maroon);
+  border: 1px solid var(--taupe);
+  transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.15s ease;
+}
+.dev-contact-chip:hover {
+  border-color: var(--gold);
+  background: var(--sand);
+  transform: translateY(-1px);
+}
+.dev-contact-chip.is-primary {
+  background: var(--maroon);
+  color: var(--gold);
+  border-color: var(--gold);
+}
+.site-footer .dev-contact-chip {
+  background: rgba(255, 251, 239, 0.12);
+  color: var(--ivory);
+  border-color: rgba(254, 187, 96, 0.32);
+}
+.site-footer .dev-contact-chip:hover {
+  background: rgba(254, 187, 96, 0.24);
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.dev-full-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+@media (max-width: 920px) { .dev-full-grid { grid-template-columns: 1fr; } }
+.dev-full-card {
+  position: relative;
+  padding: 22px;
+}
+.dev-full-card.is-featured {
+  border: 2.5px solid var(--gold);
+  background: rgba(255, 251, 239, 0.95);
+  box-shadow: 0 22px 54px rgba(144, 39, 36, 0.30), 0 0 0 1.5px var(--gold);
+}
+.dev-full-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1.5px solid var(--taupe);
+}
+.dev-full-head h3 { margin: 2px 0 4px; color: var(--maroon); font-size: 21px; }
+.dev-full-role { font-size: 13px; font-weight: 700; color: var(--terracotta); }
+.dev-full-edu { font-size: 12px; color: var(--espresso); margin-top: 3px; }
+.dev-full-summary { margin: 12px 0; font-size: 13.5px; color: var(--espresso); }
+.dev-skills-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+.dev-highlights-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--espresso);
+}
+.dev-highlights-list li + li { margin-top: 6px; }
+
+/* ==========================================================================
    Squad Roster Chips, Wizard Player Cards & Mobile Optimization
    ========================================================================== */
 .inspector-squad-list {

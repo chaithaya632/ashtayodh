@@ -58,6 +58,7 @@ from app.services import (
     BRACKET_SLOTS,
     CIRCULAR_CATALOG_VERSION,
     DEPARTMENT_OPTIONS,
+    DEVELOPER_TEAM,
     YEAR_OPTIONS,
     allowed_bracket_divisions_for_event,
     allowed_divisions_for_event,
@@ -339,6 +340,7 @@ templates.env.globals["parse_photos"] = _parse_photos
 templates.env.globals["parse_extra"] = _parse_extra
 templates.env.globals["sort_team_players"] = sort_team_players
 templates.env.globals["division_label"] = division_label
+templates.env.globals["developer_team"] = DEVELOPER_TEAM
 
 
 # =============================================================================
@@ -561,6 +563,17 @@ def download_team_stats_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
     )
+
+
+@app.get("/developers", response_class=HTMLResponse)
+def developers_page(
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: AdminUser | None = Depends(get_current_admin),
+):
+    ctx = _base_context(request, db, admin)
+    ctx.update({"active_slug": "developers"})
+    return templates.TemplateResponse(request, "developers.html", ctx)
 
 
 @app.get("/tabs/{slug}", response_class=HTMLResponse)

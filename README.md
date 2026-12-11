@@ -159,6 +159,7 @@ Run the full automated test suite (isolated temporary SQLite DB and temp upload 
 | **SSR** | `GET /events/{slug}/teams/{team_id}` • `.../stats` | Team details roster and full statistics + mini-profile standings |
 | **PDF** | `GET /events/{slug}/teams/{team_id}/stats.pdf` | Printable ReportLab statistics & squad report |
 | **SSR** | `GET /finance` • `GET /tabs/{slug}` | Finance ledger (respects Admin public/private toggle) and custom announcement tabs |
+| **SSR** | `GET /developers` | 2-member development team showcase & direct contact profiles |
 | **Portal** | `GET/POST /player/register/{event_slug}` • `/player/login` • `/player/dashboard` | Player enrollment, login, password update, and drafted team roster |
 | **Admin** | `GET/POST /admin/login` • `GET /admin` | Protected organizer dashboard (`?section=` `tabs`, `slides`, `finance`, `players`, `events`, `fixtures`) |
 | **JSON** | `GET /api/tabs` • `/api/slides` • `/api/finance` • `/api/events` | Public JSON endpoints (`finance` enforces privacy setting) |
@@ -173,3 +174,14 @@ Run the full automated test suite (isolated temporary SQLite DB and temp upload 
   - Point `DATABASE_URL` to Supabase PostgreSQL and set `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` for persistent team logo and player photo storage across serverless invocations.
   - On cold start, `_ensure_db_initialized()` idempotently verifies tables/columns, seeds defaults, syncs the tournament catalog under a PostgreSQL advisory lock, and enables Row-Level Security (`enable_rls_on_tables`).
 - **Docker / Render:** Includes a ready-to-build `Dockerfile` and `render.yaml` Blueprint for container or PaaS hosting.
+
+---
+
+## Built By — 2-Member Development Team
+
+Interested in building a custom event platform, institutional portal, AI solution, or security-hardened web application? Contact our 2-member engineering team:
+
+| Member | Focus | Portfolio & Contact |
+|:-------|:------|:--------------------|
+| **Talari Harsha Vardhan Babu** *(Featured Team Lead)* | Software, AI & Full Stack Engineer (`B.Tech CSE, JNTUGV`) | Portfolio: https://www.talariharsha.in/ • Email: `harshavardhantalari6@gmail.com` • Phone: `+91 8309558941` • [GitHub](https://github.com/harshavardhantalari6-source) • [LinkedIn](https://www.linkedin.com/in/talari-harsha-vardhan-1176b7384) |
+| **Medisetti Chaitanya Swamy** *(Co-Developer)* | Application Security & Secure API Development (`B.Tech CSE, Avanthi`) | Portfolio: https://medisetti-chaitanya-swamy.vercel.app • Email: `swamys50047@gmail.com` • Phone: `+91 8978123879` • [GitHub](https://github.com/chaithaya632) • [LinkedIn](https://www.linkedin.com/in/chaitanya-swamy-medisetty-707427332) |

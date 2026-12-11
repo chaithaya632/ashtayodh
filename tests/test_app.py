@@ -867,6 +867,36 @@ def test_official_16_schedule_pdf_brackets_and_sub_divisions(client: TestClient)
             assert teams_by_id[by_slot[slot]["team1_id"]] == exp_t1
             assert teams_by_id[by_slot[slot]["team2_id"]] == exp_t2
 
+
+def test_developer_team_promotion_and_developers_page(client: TestClient):
+    home = client.get("/")
+    assert home.status_code == 200
+    # 2-member team promotion visible cleanly on homepage & footer
+    assert "2-Member" in home.text
+    assert "Talari Harsha Vardhan Babu" in home.text
+    assert "Medisetti Chaitanya Swamy" in home.text
+    assert "https://www.talariharsha.in/" in home.text
+    assert "https://medisetti-chaitanya-swamy.vercel.app" in home.text
+    assert 'href="/developers"' in home.text
+    # Member 2 highlighted cleanly first with is-featured styling and safe external link rel
+    assert 'class="dev-card is-featured"' in home.text
+    assert 'rel="noopener noreferrer"' in home.text
+
+    devs = client.get("/developers")
+    assert devs.status_code == 200
+    assert "Website Creators — 2-Member Team" in devs.text
+    assert "Talari Harsha Vardhan Babu" in devs.text
+    assert "Medisetti Chaitanya Swamy" in devs.text
+    assert "harshavardhantalari6@gmail.com" in devs.text
+    assert "swamys50047@gmail.com" in devs.text
+    assert "+91 8309558941" in devs.text
+    assert "+91 8978123879" in devs.text
+    assert "https://github.com/harshavardhantalari6-source" in devs.text
+    assert "https://github.com/chaithaya632" in devs.text
+    assert "Wildlife Population Intelligence System" in devs.text
+    assert "EMAILSHIELD INDIA" in devs.text
+    assert 'dev-full-card ornate-corners is-featured' in devs.text
+
     # 2. Verify sub-bracket navigation tabs render cleanly on inline partial under strictly 8 Events
     assert len(client.get("/api/events").json()) == 8
     bad_partial = client.get("/partials/event/badminton?division=girls_singles")
@@ -950,3 +980,33 @@ def test_official_16_schedule_pdf_brackets_and_sub_divisions(client: TestClient)
         for slot, exp_t1, exp_t2 in expected_pairs:
             assert teams_by_id[by_slot[slot]["team1_id"]] == exp_t1
             assert teams_by_id[by_slot[slot]["team2_id"]] == exp_t2
+
+
+def test_developer_team_promotion_and_developers_page(client: TestClient):
+    home = client.get("/")
+    assert home.status_code == 200
+    # 2-member team promotion visible cleanly on homepage & footer
+    assert "2-Member" in home.text
+    assert "Talari Harsha Vardhan Babu" in home.text
+    assert "Medisetti Chaitanya Swamy" in home.text
+    assert "https://www.talariharsha.in/" in home.text
+    assert "https://medisetti-chaitanya-swamy.vercel.app" in home.text
+    assert 'href="/developers"' in home.text
+    # Member 2 highlighted cleanly first with is-featured styling and safe external link rel
+    assert 'class="dev-card is-featured"' in home.text
+    assert 'rel="noopener noreferrer"' in home.text
+
+    devs = client.get("/developers")
+    assert devs.status_code == 200
+    assert "Website Creators — 2-Member Team" in devs.text
+    assert "Talari Harsha Vardhan Babu" in devs.text
+    assert "Medisetti Chaitanya Swamy" in devs.text
+    assert "harshavardhantalari6@gmail.com" in devs.text
+    assert "swamys50047@gmail.com" in devs.text
+    assert "+91 8309558941" in devs.text
+    assert "+91 8978123879" in devs.text
+    assert "https://github.com/harshavardhantalari6-source" in devs.text
+    assert "https://github.com/chaithaya632" in devs.text
+    assert "Wildlife Population Intelligence System" in devs.text
+    assert "EMAILSHIELD INDIA" in devs.text
+    assert 'dev-full-card ornate-corners is-featured' in devs.text
