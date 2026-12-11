@@ -882,12 +882,15 @@ def test_developer_team_promotion_and_developers_page(client: TestClient):
     assert "/static/images/chaitanya-profile.webp" in home.text
     assert "/static/images/crackit-business-card.webp" in home.text
     assert 'href="/developers"' in home.text
-    # Member 2 highlighted cleanly first with is-featured styling and safe external link rel
-    assert 'class="dev-card is-featured"' in home.text
+    # Member 2 highlighted cleanly once (no duplicate footer card copy) with safe external link rel
+    assert home.text.count('class="dev-card is-featured"') == 1
+    assert home.text.count('class="dev-team-band') == 1
     assert 'rel="noopener noreferrer"' in home.text
 
     devs = client.get("/developers")
     assert devs.status_code == 200
+    assert 'class="dev-team-band' not in devs.text
+    assert 'class="dev-card is-featured"' not in devs.text
     assert "Website Creators — 2-Member Team" in devs.text
     assert "CRACKIT AI" in devs.text
     assert "https://crackit.talariharsha.in/" in devs.text
@@ -1015,12 +1018,15 @@ def test_developer_team_promotion_and_developers_page(client: TestClient):
     assert "/static/images/chaitanya-profile.webp" in home.text
     assert "/static/images/crackit-business-card.webp" in home.text
     assert 'href="/developers"' in home.text
-    # Member 2 highlighted cleanly first with is-featured styling and safe external link rel
-    assert 'class="dev-card is-featured"' in home.text
+    # Member 2 highlighted cleanly once (no duplicate footer card copy) with safe external link rel
+    assert home.text.count('class="dev-card is-featured"') == 1
+    assert home.text.count('class="dev-team-band') == 1
     assert 'rel="noopener noreferrer"' in home.text
 
     devs = client.get("/developers")
     assert devs.status_code == 200
+    assert 'class="dev-team-band' not in devs.text
+    assert 'class="dev-card is-featured"' not in devs.text
     assert "Website Creators — 2-Member Team" in devs.text
     assert "CRACKIT AI" in devs.text
     assert "https://crackit.talariharsha.in/" in devs.text
