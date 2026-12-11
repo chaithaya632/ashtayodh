@@ -1090,16 +1090,27 @@ DEVELOPER_TEAM: tuple[dict, ...] = (
     {
         "id": "talari-harsha",
         "name": "Talari Harsha Vardhan Babu",
-        "role": "Software • AI • Full Stack Engineer",
-        "badge": "Featured Team Lead",
+        "role": "Founder • CRACKIT AI • Product Engineer • Generative AI",
+        "badge": "★ Highlighted • Founder & Full-Stack Lead",
         "featured": True,
+        "photo_url": "/static/images/harsha-profile.webp",
+        "business_card_url": "/static/images/crackit-business-card.webp",
+        "brand_name": "CRACKIT AI",
+        "brand_tagline": "EST. 2024 • Intelligent Brand Architecture — Multidisciplinary Innovation",
+        "location": "Hyderabad • Mumbai • Remote",
         "education": "B.Tech CSE (2022–2026) • JNTU Gurajada Vizianagaram (JNTUGV)",
         "summary": (
-            "Full-stack software and AI engineer experienced in React.js, Python, Java, "
-            "Supabase PostgreSQL/Storage, REST APIs, Gemini AI workflows, and YOLOv8/OpenCV systems."
+            "Founder of CRACKIT AI and full-stack AI/software engineer specializing in Generative AI, "
+            "LLM integration, React.js, Python, Supabase PostgreSQL/Storage, and YOLOv8/OpenCV systems."
         ),
         "portfolio": "https://www.talariharsha.in/",
         "portfolio_label": "talariharsha.in",
+        "brand_url": "https://crackit.talariharsha.in/",
+        "brand_label": "crackit.talariharsha.in",
+        "primary_links": (
+            {"label": "CrackIt AI ↗", "url": "https://crackit.talariharsha.in/", "style": "btn-gold"},
+            {"label": "Portfolio ↗", "url": "https://www.talariharsha.in/", "style": "btn-gold"},
+        ),
         "email": "harshavardhantalari6@gmail.com",
         "phone": "+91 8309558941",
         "tel": "+918309558941",
@@ -1116,8 +1127,8 @@ DEVELOPER_TEAM: tuple[dict, ...] = (
             "YOLOv8 & OpenCV",
         ),
         "highlights": (
+            "CRACKIT AI (crackit.talariharsha.in) — Intelligent Brand Architecture, AI Prompt Design & Learning Platform",
             "Wildlife Population Intelligence System — Cloud-backed Supabase PostgreSQL, Storage & Gemini AI workflows",
-            "CrackIt AI — AI-powered learning, assessment & adaptive prompt workflow platform",
             "SmartPark Vision — Real-time parking slot detection using YOLOv8, OpenCV & Flask",
             "Student Study Chatbot, Attendance & Alumni Management full-stack web platforms",
         ),
@@ -1126,8 +1137,13 @@ DEVELOPER_TEAM: tuple[dict, ...] = (
         "id": "medisetti-chaitanya",
         "name": "Medisetti Chaitanya Swamy",
         "role": "Application Security • Security Engineering • Secure API Development",
-        "badge": "Co-Developer • AppSec",
+        "badge": "Co-Developer • AppSec & Backend",
         "featured": False,
+        "photo_url": "/static/images/chaitanya-profile.webp",
+        "business_card_url": "",
+        "brand_name": "AppSec & Backend Engineering",
+        "brand_tagline": "Hardened FastAPI • OWASP Top 10 • PostgreSQL RLS",
+        "location": "Andhra Pradesh • India",
         "education": "B.Tech CSE (2024–2028) • Avanthi Institute of Engineering & Technology",
         "summary": (
             "Application security and backend engineer specializing in FastAPI, SQLAlchemy ORM, "
@@ -1135,6 +1151,12 @@ DEVELOPER_TEAM: tuple[dict, ...] = (
         ),
         "portfolio": "https://medisetti-chaitanya-swamy.vercel.app",
         "portfolio_label": "medisetti-chaitanya-swamy.vercel.app",
+        "brand_url": "https://github.com/chaithaya632",
+        "brand_label": "github.com/chaithaya632",
+        "primary_links": (
+            {"label": "Portfolio ↗", "url": "https://medisetti-chaitanya-swamy.vercel.app", "style": "btn-gold"},
+            {"label": "GitHub ↗", "url": "https://github.com/chaithaya632", "style": "btn-maroon"},
+        ),
         "email": "swamys50047@gmail.com",
         "phone": "+91 8978123879",
         "tel": "+918978123879",

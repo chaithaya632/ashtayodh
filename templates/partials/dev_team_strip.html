@@ -5,42 +5,56 @@
   {% endif %}
   <div class="dev-band-head">
     <div>
-      <span class="dev-team-kicker">2-MEMBER ENGINEERING TEAM • BUILT FOR INSTITUTIONS &amp; STARTUPS</span>
+      <span class="dev-team-kicker">2-MEMBER ENGINEERING TEAM • CRACKIT AI &amp; SECURE WEB SYSTEMS</span>
       <{% if dev_compact %}h4{% else %}h2{% endif %} class="dev-band-title">
         Crafted by Our 2-Member Web &amp; AI Team — Contact Us
       </{% if dev_compact %}h4{% else %}h2{% endif %}>
       <p class="dev-band-sub">
-        Need a tournament portal, college website, AI platform, or security-hardened web app? Connect directly with our two-member team.
+        Need a tournament portal, college website, AI platform, or security-hardened web app? Explore our main portfolios &amp; CRACKIT AI below.
       </p>
     </div>
-    <a href="/developers" class="btn btn-gold btn-sm">Full Team Profiles &amp; Projects →</a>
+    <a href="/developers" class="btn btn-gold btn-sm">Full Profiles &amp; Business Card →</a>
   </div>
 
   <div class="dev-team-grid">
     {% for dev in developer_team %}
     <article class="dev-card{% if dev.featured %} is-featured{% endif %}">
-      <div class="dev-card-top">
-        <div>
-          <span class="dev-member-tag{% if dev.featured %} is-featured{% endif %}">
-            {% if dev.featured %}★ {% endif %}{{ dev.badge }}
-          </span>
+      <div class="dev-person-row">
+        <img
+          src="{{ dev.photo_url }}"
+          alt="{{ dev.name }} profile photo"
+          class="dev-avatar{% if dev.featured %} is-featured{% endif %}"
+          loading="lazy"
+        />
+        <div style="min-width:0; flex:1;">
+          <span class="dev-member-tag{% if dev.featured %} is-featured{% endif %}">{{ dev.badge }}</span>
           <h5 class="dev-card-name">{{ dev.name }}</h5>
           <div class="dev-card-role">{{ dev.role }}</div>
         </div>
-        <a
-          href="{{ dev.portfolio }}"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="btn {% if dev.featured %}btn-gold{% else %}btn-ghost{% endif %} btn-sm"
-        >
-          Portfolio ↗
-        </a>
       </div>
+
       {% if not dev_compact %}
       <p class="dev-card-summary">{{ dev.summary }}</p>
       {% endif %}
+
+      <div class="dev-cta-pair">
+        {% for cta in dev.primary_links %}
+        <a
+          href="{{ cta.url }}"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn {{ cta.style }} btn-sm"
+        >
+          {{ cta.label }}
+        </a>
+        {% endfor %}
+      </div>
+
       <div class="dev-links-row">
-        <a href="{{ dev.portfolio }}" target="_blank" rel="noopener noreferrer" class="dev-contact-chip">{{ dev.portfolio_label }}</a>
+        {% if dev.brand_url and dev.brand_label and 'crackit' in dev.brand_url %}
+        <a href="{{ dev.brand_url }}" target="_blank" rel="noopener noreferrer" class="dev-contact-chip is-primary">{{ dev.brand_label }}</a>
+        {% endif %}
+        <a href="{{ dev.portfolio }}" target="_blank" rel="noopener noreferrer" class="dev-contact-chip is-primary">{{ dev.portfolio_label }}</a>
         <a href="mailto:{{ dev.email }}" class="dev-contact-chip">{{ dev.email }}</a>
         <a href="tel:{{ dev.tel }}" class="dev-contact-chip">{{ dev.phone }}</a>
         <a href="{{ dev.linkedin }}" target="_blank" rel="noopener noreferrer" class="dev-contact-chip">LinkedIn ↗</a>
@@ -49,4 +63,35 @@
     </article>
     {% endfor %}
   </div>
+
+  {% if not dev_compact %}
+  <div class="dev-business-card-strip">
+    <a
+      href="https://crackit.talariharsha.in/"
+      target="_blank"
+      rel="noopener noreferrer"
+      class="dev-card-thumb-link"
+      title="Open CRACKIT AI (crackit.talariharsha.in)"
+    >
+      <img
+        src="/static/images/crackit-business-card.webp"
+        alt="CRACKIT AI — Talari Harsha Vardhan Babu Official Business Card"
+        class="dev-business-card-thumb"
+        loading="lazy"
+      />
+    </a>
+    <div class="dev-business-card-copy">
+      <span class="dev-member-tag is-featured">Official Studio &amp; Brand Card</span>
+      <h4>CRACKIT AI — Intelligent Brand Architecture &amp; Web Engineering</h4>
+      <p>
+        Built together by our 2-member engineering team (Hyderabad • Mumbai • Remote). Visit both main platforms below to explore AI solutions, creative direction, and full-stack security engineering.
+      </p>
+      <div class="dev-cta-pair">
+        <a href="https://crackit.talariharsha.in/" target="_blank" rel="noopener noreferrer" class="btn btn-gold btn-sm">Open CrackIt AI (crackit.talariharsha.in) ↗</a>
+        <a href="https://www.talariharsha.in/" target="_blank" rel="noopener noreferrer" class="btn btn-gold btn-sm">Harsha Portfolio (talariharsha.in) ↗</a>
+        <a href="https://medisetti-chaitanya-swamy.vercel.app" target="_blank" rel="noopener noreferrer" class="btn btn-maroon btn-sm">Chaitanya Portfolio ↗</a>
+      </div>
+    </div>
+  </div>
+  {% endif %}
 </div>

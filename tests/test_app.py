@@ -875,8 +875,12 @@ def test_developer_team_promotion_and_developers_page(client: TestClient):
     assert "2-Member" in home.text
     assert "Talari Harsha Vardhan Babu" in home.text
     assert "Medisetti Chaitanya Swamy" in home.text
+    assert "https://crackit.talariharsha.in/" in home.text
     assert "https://www.talariharsha.in/" in home.text
     assert "https://medisetti-chaitanya-swamy.vercel.app" in home.text
+    assert "/static/images/harsha-profile.webp" in home.text
+    assert "/static/images/chaitanya-profile.webp" in home.text
+    assert "/static/images/crackit-business-card.webp" in home.text
     assert 'href="/developers"' in home.text
     # Member 2 highlighted cleanly first with is-featured styling and safe external link rel
     assert 'class="dev-card is-featured"' in home.text
@@ -885,6 +889,11 @@ def test_developer_team_promotion_and_developers_page(client: TestClient):
     devs = client.get("/developers")
     assert devs.status_code == 200
     assert "Website Creators — 2-Member Team" in devs.text
+    assert "CRACKIT AI" in devs.text
+    assert "https://crackit.talariharsha.in/" in devs.text
+    assert "/static/images/harsha-profile.webp" in devs.text
+    assert "/static/images/chaitanya-profile.webp" in devs.text
+    assert "/static/images/crackit-business-card.webp" in devs.text
     assert "Talari Harsha Vardhan Babu" in devs.text
     assert "Medisetti Chaitanya Swamy" in devs.text
     assert "harshavardhantalari6@gmail.com" in devs.text
@@ -896,6 +905,16 @@ def test_developer_team_promotion_and_developers_page(client: TestClient):
     assert "Wildlife Population Intelligence System" in devs.text
     assert "EMAILSHIELD INDIA" in devs.text
     assert 'dev-full-card ornate-corners is-featured' in devs.text
+
+    # Confirm all static profile photos & business card asset serve 200 cleanly
+    for img_url in (
+        "/static/images/harsha-profile.webp",
+        "/static/images/chaitanya-profile.webp",
+        "/static/images/crackit-business-card.webp",
+    ):
+        img_resp = client.get(img_url)
+        assert img_resp.status_code == 200
+        assert len(img_resp.content) > 1000
 
     # 2. Verify sub-bracket navigation tabs render cleanly on inline partial under strictly 8 Events
     assert len(client.get("/api/events").json()) == 8
@@ -989,8 +1008,12 @@ def test_developer_team_promotion_and_developers_page(client: TestClient):
     assert "2-Member" in home.text
     assert "Talari Harsha Vardhan Babu" in home.text
     assert "Medisetti Chaitanya Swamy" in home.text
+    assert "https://crackit.talariharsha.in/" in home.text
     assert "https://www.talariharsha.in/" in home.text
     assert "https://medisetti-chaitanya-swamy.vercel.app" in home.text
+    assert "/static/images/harsha-profile.webp" in home.text
+    assert "/static/images/chaitanya-profile.webp" in home.text
+    assert "/static/images/crackit-business-card.webp" in home.text
     assert 'href="/developers"' in home.text
     # Member 2 highlighted cleanly first with is-featured styling and safe external link rel
     assert 'class="dev-card is-featured"' in home.text
@@ -999,6 +1022,11 @@ def test_developer_team_promotion_and_developers_page(client: TestClient):
     devs = client.get("/developers")
     assert devs.status_code == 200
     assert "Website Creators — 2-Member Team" in devs.text
+    assert "CRACKIT AI" in devs.text
+    assert "https://crackit.talariharsha.in/" in devs.text
+    assert "/static/images/harsha-profile.webp" in devs.text
+    assert "/static/images/chaitanya-profile.webp" in devs.text
+    assert "/static/images/crackit-business-card.webp" in devs.text
     assert "Talari Harsha Vardhan Babu" in devs.text
     assert "Medisetti Chaitanya Swamy" in devs.text
     assert "harshavardhantalari6@gmail.com" in devs.text
@@ -1010,3 +1038,13 @@ def test_developer_team_promotion_and_developers_page(client: TestClient):
     assert "Wildlife Population Intelligence System" in devs.text
     assert "EMAILSHIELD INDIA" in devs.text
     assert 'dev-full-card ornate-corners is-featured' in devs.text
+
+    # Confirm all static profile photos & business card asset serve 200 cleanly
+    for img_url in (
+        "/static/images/harsha-profile.webp",
+        "/static/images/chaitanya-profile.webp",
+        "/static/images/crackit-business-card.webp",
+    ):
+        img_resp = client.get(img_url)
+        assert img_resp.status_code == 200
+        assert len(img_resp.content) > 1000

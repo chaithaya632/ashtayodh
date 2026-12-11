@@ -183,5 +183,5 @@ Interested in building a custom event platform, institutional portal, AI solutio
 
 | Member | Focus | Portfolio & Contact |
 |:-------|:------|:--------------------|
-| **Talari Harsha Vardhan Babu** *(Featured Team Lead)* | Software, AI & Full Stack Engineer (`B.Tech CSE, JNTUGV`) | Portfolio: https://www.talariharsha.in/ • Email: `harshavardhantalari6@gmail.com` • Phone: `+91 8309558941` • [GitHub](https://github.com/harshavardhantalari6-source) • [LinkedIn](https://www.linkedin.com/in/talari-harsha-vardhan-1176b7384) |
+| **Talari Harsha Vardhan Babu** *(Founder • CRACKIT AI • Highlighted Lead)* | Software, AI & Product Engineer (`B.Tech CSE, JNTUGV`) | **CRACKIT AI:** https://crackit.talariharsha.in/ • **Portfolio:** https://www.talariharsha.in/ • Email: `harshavardhantalari6@gmail.com` • Phone: `+91 8309558941` • [GitHub](https://github.com/harshavardhantalari6-source) • [LinkedIn](https://www.linkedin.com/in/talari-harsha-vardhan-1176b7384) |
 | **Medisetti Chaitanya Swamy** *(Co-Developer)* | Application Security & Secure API Development (`B.Tech CSE, Avanthi`) | Portfolio: https://medisetti-chaitanya-swamy.vercel.app • Email: `swamys50047@gmail.com` • Phone: `+91 8978123879` • [GitHub](https://github.com/chaithaya632) • [LinkedIn](https://www.linkedin.com/in/chaitanya-swamy-medisetty-707427332) |

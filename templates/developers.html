@@ -24,28 +24,47 @@
     <span class="corner-filigree tr" aria-hidden="true"></span>
 
     <div class="dev-full-head">
-      <div>
-        <span class="dev-member-tag{% if dev.featured %} is-featured{% endif %}">
-          {% if dev.featured %}★ HIGHLIGHTED • {% endif %}{{ dev.badge }}
-        </span>
-        <h3>{{ dev.name }}</h3>
-        <div class="dev-full-role">{{ dev.role }}</div>
-        <div class="dev-full-edu">{{ dev.education }}</div>
+      <div class="dev-person-row">
+        <img
+          src="{{ dev.photo_url }}"
+          alt="{{ dev.name }} portrait"
+          class="dev-avatar dev-avatar-lg{% if dev.featured %} is-featured{% endif %}"
+          loading="lazy"
+        />
+        <div style="min-width:0; flex:1;">
+          <span class="dev-member-tag{% if dev.featured %} is-featured{% endif %}">
+            {{ dev.badge }}
+          </span>
+          <h3>{{ dev.name }}</h3>
+          <div class="dev-full-role">{{ dev.role }}</div>
+          <div class="dev-full-edu">{{ dev.education }}</div>
+          {% if dev.location %}
+          <div class="dev-full-edu" style="color:var(--maroon); font-weight:600;">{{ dev.location }}</div>
+          {% endif %}
+        </div>
       </div>
-      <a
-        href="{{ dev.portfolio }}"
-        target="_blank"
-        rel="noopener noreferrer"
-        class="btn {% if dev.featured %}btn-gold{% else %}btn-maroon{% endif %} btn-sm"
-      >
-        Visit Portfolio ↗
-      </a>
+
+      <div class="dev-cta-pair" style="margin-top:10px;">
+        {% for cta in dev.primary_links %}
+        <a
+          href="{{ cta.url }}"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn {{ cta.style }} btn-sm"
+        >
+          {{ cta.label }}
+        </a>
+        {% endfor %}
+      </div>
     </div>
 
     <p class="dev-full-summary">{{ dev.summary }}</p>
 
     <div class="inspector-section-title">Direct Contact &amp; Links</div>
     <div class="dev-links-row" style="margin-bottom:14px;">
+      {% if dev.brand_url and dev.brand_label and 'crackit' in dev.brand_url %}
+      <a href="{{ dev.brand_url }}" target="_blank" rel="noopener noreferrer" class="dev-contact-chip is-primary">CrackIt AI: {{ dev.brand_label }} ↗</a>
+      {% endif %}
       <a href="{{ dev.portfolio }}" target="_blank" rel="noopener noreferrer" class="dev-contact-chip is-primary">Portfolio: {{ dev.portfolio_label }} ↗</a>
       <a href="mailto:{{ dev.email }}" class="dev-contact-chip">Email: {{ dev.email }}</a>
       <a href="tel:{{ dev.tel }}" class="dev-contact-chip">Call: {{ dev.phone }}</a>
@@ -69,4 +88,43 @@
   </section>
   {% endfor %}
 </div>
+
+<section class="glass-panel ornate-corners dev-card-showcase" aria-label="CRACKIT AI Official Business Card">
+  <span class="corner-filigree tl" aria-hidden="true"></span>
+  <span class="corner-filigree tr" aria-hidden="true"></span>
+  <div class="dev-card-showcase-grid">
+    <a
+      href="https://crackit.talariharsha.in/"
+      target="_blank"
+      rel="noopener noreferrer"
+      class="dev-card-showcase-img-wrap"
+      title="Visit https://crackit.talariharsha.in/"
+    >
+      <img
+        src="/static/images/crackit-business-card.webp"
+        alt="Talari Harsha Vardhan Babu — CRACKIT AI Official Business Card"
+        class="dev-business-card-full"
+        loading="lazy"
+      />
+    </a>
+    <div class="dev-card-showcase-info">
+      <span class="arena-kicker">OFFICIAL BUSINESS CARD • CRACKIT AI • 2-MEMBER TEAM</span>
+      <h3>CRACKIT AI — Intelligent Brand Architecture &amp; Product Engineering</h3>
+      <p>
+        EST. 2024 • Where Creativity Meets Brand Strategy. Founded by <strong>Talari Harsha Vardhan Babu</strong> (Software Engineering, Generative AI &amp; LLM Integration) in partnership with <strong>Medisetti Chaitanya Swamy</strong> (Application Security &amp; Hardened Backend Systems).
+      </p>
+      <div class="dev-cta-pair" style="margin-top:12px;">
+        <a href="https://crackit.talariharsha.in/" target="_blank" rel="noopener noreferrer" class="btn btn-gold">
+          Visit CrackIt AI (crackit.talariharsha.in) ↗
+        </a>
+        <a href="https://www.talariharsha.in/" target="_blank" rel="noopener noreferrer" class="btn btn-gold">
+          Harsha Portfolio (talariharsha.in) ↗
+        </a>
+        <a href="https://medisetti-chaitanya-swamy.vercel.app" target="_blank" rel="noopener noreferrer" class="btn btn-maroon">
+          Chaitanya Portfolio ↗
+        </a>
+      </div>
+    </div>
+  </div>
+</section>
 {% endblock %}
