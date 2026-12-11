@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Respon
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -1248,10 +1248,13 @@ def admin_logout(
 @app.get("/admin", response_class=HTMLResponse)
 def admin_dashboard(
     request: Request,
-    section: str = "tabs",
+    section: str = "events",
     event_id: int | None = None,
     division: str = "",
     gender: str = "",
+    unassigned: str = "",
+    q: str = "",
+    manage_team_id: int | None = None,
     create_step: str = "",
     msg: str = "",
     db: Session = Depends(get_db),
@@ -1284,14 +1287,33 @@ def admin_dashboard(
     clean_gender_filter = gender.strip().lower()
     if clean_gender_filter not in ("boys", "girls"):
         clean_gender_filter = ""
+    unassigned_only = unassigned.strip() == "1"
+    search_query = q.strip()
 
     player_stmt = select(PlayerRegistration).order_by(
-        PlayerRegistration.event_id, PlayerRegistration.gender, PlayerRegistration.id.desc()
+        PlayerRegistration.team_id.is_not(None),
+        PlayerRegistration.event_id,
+        PlayerRegistration.gender,
+        PlayerRegistration.id.desc(),
     )
     if section == "players" and event_id:
         player_stmt = player_stmt.where(PlayerRegistration.event_id == event_id)
     if section == "players" and clean_gender_filter:
         player_stmt = player_stmt.where(PlayerRegistration.gender == clean_gender_filter)
+    base_players_for_scope = db.scalars(player_stmt).all()
+    unassigned_count = sum(1 for p in base_players_for_scope if p.team_id is None)
+
+    if section == "players" and unassigned_only:
+        player_stmt = player_stmt.where(PlayerRegistration.team_id.is_(None))
+    if section == "players" and search_query:
+        like_pat = f"%{search_query}%"
+        player_stmt = player_stmt.where(
+            or_(
+                PlayerRegistration.full_name.ilike(like_pat),
+                PlayerRegistration.roll_no.ilike(like_pat),
+                PlayerRegistration.department.ilike(like_pat),
+            )
+        )
     players_list = db.scalars(player_stmt).all()
 
     event_players = (
@@ -1308,10 +1330,32 @@ def admin_dashboard(
     )
     event_reg_counts = {ev.id: len(ev.registrations) for ev in events}
 
+    managed_team = (
+        next((t for t in selected_teams if t.id == manage_team_id), None)
+        if section == "events" and manage_team_id
+        else None
+    )
+    managed_player_ids = {p.id for p in managed_team.players} if managed_team else set()
+    managed_captain_id = (
+        next((p.id for p in managed_team.players if p.team_role == "captain"), None)
+        if managed_team
+        else None
+    )
+    managed_vc_id = (
+        next((p.id for p in managed_team.players if p.team_role == "vice_captain"), None)
+        if managed_team
+        else None
+    )
+
     teams_by_event_division: dict[tuple[int, str], list[Team]] = {}
     for ev in events:
         for tm in ev.teams:
             teams_by_event_division.setdefault((ev.id, division_gender(tm.division)), []).append(tm)
+
+    event_divisions_meta = {
+        str(ev.id): [[d, division_label(d)] for d in allowed_bracket_divisions_for_event(ev.slug)]
+        for ev in events
+    }
 
     ctx = _base_context(request, db, admin)
     ctx.update(
@@ -1320,10 +1364,18 @@ def admin_dashboard(
             "create_step": create_step,
             "event_filter_id": event_id,
             "gender_filter": clean_gender_filter,
+            "unassigned_only": unassigned_only,
+            "search_query": search_query,
+            "unassigned_count": unassigned_count,
             "selected_division": selected_division,
             "selected_gender": selected_gender,
             "allowed_divisions": allowed_divisions,
             "selected_teams": selected_teams,
+            "managed_team": managed_team,
+            "managed_player_ids": managed_player_ids,
+            "managed_captain_id": managed_captain_id,
+            "managed_vc_id": managed_vc_id,
+            "event_divisions_json": json.dumps(event_divisions_meta),
             "msg": msg,
             "tabs": tabs,
             "slides": slides,
@@ -1616,6 +1668,88 @@ def admin_update_event(
     return RedirectResponse(url=f"/admin?section=events&event_id={event_id}&msg=Event+updated", status_code=303)
 
 
+def _apply_team_squad_selection(
+    db: Session,
+    team: Team,
+    player_ids: list[int],
+    captain_player_id: str,
+    vice_captain_player_id: str,
+    remove_unselected: bool = False,
+) -> list[str]:
+    """Draft checked players, assign Captain/Vice-Captain, and return issued password notes."""
+    cap_pid = int(captain_player_id) if captain_player_id.isdigit() else None
+    vcap_pid = int(vice_captain_player_id) if vice_captain_player_id.isdigit() else None
+    if vcap_pid and cap_pid and vcap_pid == cap_pid:
+        vcap_pid = None
+
+    requested_ids = set(player_ids or [])
+    if cap_pid:
+        requested_ids.add(cap_pid)
+    if vcap_pid:
+        requested_ids.add(vcap_pid)
+
+    if remove_unselected:
+        for current in list(team.players):
+            if current.id not in requested_ids:
+                set_player_team_role(db, current, None)
+
+    issued_notes: list[str] = []
+    if requested_ids:
+        eligible_gender = division_gender(team.division)
+        eligible = db.scalars(
+            select(PlayerRegistration).where(
+                PlayerRegistration.event_id == team.event_id,
+                PlayerRegistration.gender == eligible_gender,
+                PlayerRegistration.id.in_(requested_ids),
+            )
+        ).all()
+        for reg in eligible:
+            role = (
+                "captain"
+                if reg.id == cap_pid
+                else ("vice_captain" if reg.id == vcap_pid else "player")
+            )
+            new_pw = set_player_team_role(db, reg, team, desired_role=role)
+            if new_pw:
+                issued_notes.append(f"{reg.roll_no}: {new_pw}")
+    else:
+        sync_team_leadership(db, team)
+    return issued_notes
+
+
+@app.post("/admin/teams/{team_id}/squad")
+def admin_update_team_squad(
+    team_id: int,
+    request: Request,
+    player_ids: Annotated[list[int], Form()] = [],
+    captain_player_id: Annotated[str, Form()] = "",
+    vice_captain_player_id: Annotated[str, Form()] = "",
+    csrf_token: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(require_admin),
+):
+    _assert_csrf(request, csrf_token)
+    team = db.get(Team, team_id)
+    if not team:
+        raise HTTPException(status_code=404, detail="Team not found.")
+    issued_notes = _apply_team_squad_selection(
+        db,
+        team,
+        player_ids=player_ids,
+        captain_player_id=captain_player_id,
+        vice_captain_player_id=vice_captain_player_id,
+        remove_unselected=True,
+    )
+    db.commit()
+    notice = f"Updated squad for '{team.name}' ({len(team.players)} players)."
+    if issued_notes:
+        notice += " Issued Player Passwords -> " + ", ".join(issued_notes)
+    return RedirectResponse(
+        url=f"/admin?section=events&event_id={team.event_id}&division={team.division}&msg={quote_plus(notice)}",
+        status_code=303,
+    )
+
+
 @app.post("/admin/events/{event_id}/teams/create")
 async def admin_create_team(
     event_id: int,
@@ -1676,39 +1810,17 @@ async def admin_create_team(
     db.flush()
     db.add(TeamStat(team_id=team.id, played=0, won=0, lost=0, points=0, extra_json="{}"))
 
-    cap_pid = int(captain_player_id) if captain_player_id.isdigit() else None
-    vcap_pid = int(vice_captain_player_id) if vice_captain_player_id.isdigit() else None
-    if vcap_pid and cap_pid and vcap_pid == cap_pid:
-        vcap_pid = None
-
-    requested_ids = set(player_ids or [])
-    if cap_pid:
-        requested_ids.add(cap_pid)
-    if vcap_pid:
-        requested_ids.add(vcap_pid)
-
-    issued_notes: list[str] = []
-    if requested_ids:
-        # Strictly filter to players registered for THIS event AND gender division only
-        eligible = db.scalars(
-            select(PlayerRegistration).where(
-                PlayerRegistration.event_id == event.id,
-                PlayerRegistration.gender == eligible_gender,
-                PlayerRegistration.id.in_(requested_ids),
-            )
-        ).all()
-        for reg in eligible:
-            role = (
-                "captain"
-                if reg.id == cap_pid
-                else ("vice_captain" if reg.id == vcap_pid else "player")
-            )
-            new_pw = set_player_team_role(db, reg, team, desired_role=role)
-            if new_pw:
-                issued_notes.append(f"{reg.roll_no}: {new_pw}")
+    issued_notes = _apply_team_squad_selection(
+        db,
+        team,
+        player_ids=player_ids,
+        captain_player_id=captain_player_id,
+        vice_captain_player_id=vice_captain_player_id,
+        remove_unselected=False,
+    )
 
     db.commit()
-    notice = f"{clean_div.title()} team '{team.name}' created for {event.name}."
+    notice = f"{division_label(clean_div)} team '{team.name}' created for {event.name}."
     if issued_notes:
         notice += " Issued Player Passwords -> " + ", ".join(issued_notes)
     return RedirectResponse(
@@ -1729,7 +1841,10 @@ async def admin_update_team(
     won: Annotated[int, Form()] = 0,
     lost: Annotated[int, Form()] = 0,
     points: Annotated[int, Form()] = 0,
-    extra_json: Annotated[str, Form()] = "{}",
+    extra_json: Annotated[str, Form()] = "",
+    use_plain_extra: Annotated[str, Form()] = "",
+    top_performer: Annotated[str, Form()] = "",
+    extra_note: Annotated[str, Form()] = "",
     remove_logo: Annotated[str, Form()] = "",
     logo: UploadFile | None = File(None),
     photo: UploadFile | None = File(None),
@@ -1760,12 +1875,23 @@ async def admin_update_team(
         photos.append(await save_uploaded_image(photo, subdir=f"teams/{team.event.slug}"))
         team.photos_json = json.dumps(photos)
 
-    try:
-        parsed_extra = json.loads(extra_json.strip() or "{}")
-        if not isinstance(parsed_extra, dict):
+    if use_plain_extra.strip() == "1":
+        parsed_extra = _parse_extra(team.stats)
+        if top_performer.strip():
+            parsed_extra["Top Performer"] = top_performer.strip()[:120]
+        else:
+            parsed_extra.pop("Top Performer", None)
+        if extra_note.strip():
+            parsed_extra["Highlight"] = extra_note.strip()[:160]
+        else:
+            parsed_extra.pop("Highlight", None)
+    else:
+        try:
+            parsed_extra = json.loads(extra_json.strip() or "{}")
+            if not isinstance(parsed_extra, dict):
+                parsed_extra = {}
+        except json.JSONDecodeError:
             parsed_extra = {}
-    except json.JSONDecodeError:
-        parsed_extra = {}
 
     if not team.stats:
         team.stats = TeamStat(team_id=team.id)

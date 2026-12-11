@@ -919,6 +919,137 @@ def test_developer_team_promotion_and_developers_page(client: TestClient):
         assert img_resp.status_code == 200
         assert len(img_resp.content) > 1000
 
+
+def test_simplified_admin_manage_squad_search_and_plain_stats(client: TestClient):
+    def _sample_png() -> bytes:
+        buf = io.BytesIO()
+        Image.new("RGB", (120, 120), color=(144, 39, 36)).save(buf, format="PNG")
+        return buf.getvalue()
+
+    # Register 2 Boys and 1 Girl for Cricket
+    for gender, roll, name, spec in [
+        ("boys", "23AHS101", "Karthik Reddy", "Right-Hand Batsman"),
+        ("boys", "23AHS102", "Pradeep Varma", "Right-Arm Fast/Medium Bowler"),
+        ("girls", "23MLT299", "Sneha Rao", "Batting All-Rounder"),
+    ]:
+        r = client.post(
+            "/player/register/cricket",
+            data={
+                "gender": gender,
+                "roll_no": roll,
+                "full_name": name,
+                "year": "B.Sc. 2nd Year",
+                "department": "B.Sc. (MLT)",
+                "player_spec": spec,
+            },
+            files={"photo": (f"{roll}.png", _sample_png(), "image/png")},
+        )
+        assert r.status_code == 201
+
+    csrf = _login_and_get_csrf(client)
+    events = client.get("/api/events").json()
+    cricket_ev = next(e for e in events if e["slug"] == "cricket")
+    boys_team = client.get("/api/events/cricket/bracket?division=boys").json()["teams"][0]
+    tid = boys_team["id"]
+
+    # 1. Admin opens /admin default view -> sees organized guide, plain team table, and no Extra Stats JSON
+    admin_home = client.get("/admin")
+    assert admin_home.status_code == 200
+    assert "Manage Squad" in admin_home.text
+    assert "Top Performer / Note" in admin_home.text
+    assert "Extra Stats JSON" not in admin_home.text
+
+    # 2. Manage Squad drawer shows eligible boys and excludes girls
+    drawer = client.get(
+        f"/admin?section=events&event_id={cricket_ev['id']}&division=boys&manage_team_id={tid}"
+    )
+    assert drawer.status_code == 200
+    assert f"Select Players for {boys_team['name']}" in drawer.text
+    assert "23AHS101" in drawer.text
+    assert "23AHS102" in drawer.text
+    assert "23MLT299" not in drawer.text
+
+    # Grab all registration IDs from DB for squad POST & security check
+    from app.models import PlayerRegistration
+
+    with SessionLocal() as db:
+        p1 = db.query(PlayerRegistration).filter_by(roll_no="23AHS101").one().id
+        p2 = db.query(PlayerRegistration).filter_by(roll_no="23AHS102").one().id
+        p_girl = db.query(PlayerRegistration).filter_by(roll_no="23MLT299").one().id
+
+    # CSRF check & unauthenticated check
+    assert client.post(f"/admin/teams/{tid}/squad", data={"csrf_token": "bad"}).status_code == 403
+    with TestClient(app) as anon:
+        unauth = anon.post(f"/admin/teams/{tid}/squad", data={"csrf_token": "x"}, follow_redirects=False)
+        assert unauth.status_code == 303
+
+    # 3. Draft both boys into boys_team (attempting to pass p_girl must be ignored safely)
+    save_squad = client.post(
+        f"/admin/teams/{tid}/squad",
+        data={
+            "csrf_token": csrf,
+            "captain_player_id": str(p1),
+            "vice_captain_player_id": str(p2),
+            "player_ids": [str(p1), str(p2), str(p_girl)],
+        },
+        follow_redirects=False,
+    )
+    assert save_squad.status_code == 303
+    api_team = client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]
+    rolls = [p["roll_no"] for p in api_team["players"]]
+    assert set(rolls) == {"23AHS101", "23AHS102"}
+    assert "23MLT299" not in rolls
+    assert "Karthik Reddy (23AHS101)" in api_team["captain"]
+    assert "Pradeep Varma (23AHS102)" in api_team["vice_captain"]
+
+    # 4. Uncheck Pradeep (p2) in Manage Squad -> moves Pradeep back to Waiting for Team & searchable
+    client.post(
+        f"/admin/teams/{tid}/squad",
+        data={
+            "csrf_token": csrf,
+            "captain_player_id": str(p1),
+            "vice_captain_player_id": "",
+            "player_ids": [str(p1)],
+        },
+        follow_redirects=False,
+    )
+    wait_list = client.get(f"/admin?section=players&event_id={cricket_ev['id']}&unassigned=1&q=Pradeep")
+    assert wait_list.status_code == 200
+    wait_main = wait_list.text.split("<main")[1]
+    assert "23AHS102" in wait_main
+    assert "23AHS101" not in wait_main
+
+    # 5. Plain Top Performer & Highlight inputs save cleanly without raw JSON
+    upd_plain = client.post(
+        f"/admin/teams/{tid}/update",
+        data={
+            "csrf_token": csrf,
+            "name": boys_team["name"],
+            "captain": "Karthik Reddy (23AHS101)",
+            "vice_captain": "",
+            "details": "Official batch cricket team",
+            "played": "1",
+            "won": "1",
+            "lost": "0",
+            "points": "4",
+            "use_plain_extra": "1",
+            "top_performer": "Karthik (55*)",
+            "extra_note": "NRR +1.45",
+        },
+        follow_redirects=False,
+    )
+    assert upd_plain.status_code == 303
+    extra_saved = client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]["extra"]
+    assert extra_saved["Top Performer"] == "Karthik (55*)"
+    assert extra_saved["Highlight"] == "NRR +1.45"
+
+    # 6. Fixtures tab uses clear human round names
+    fixtures = client.get(f"/admin?section=fixtures&event_id={cricket_ev['id']}")
+    assert fixtures.status_code == 200
+    assert "Quarter-Final • Match 1" in fixtures.text
+    assert "Semi-Final 1" in fixtures.text
+    assert "Grand Final" in fixtures.text
+
     # 2. Verify sub-bracket navigation tabs render cleanly on inline partial under strictly 8 Events
     assert len(client.get("/api/events").json()) == 8
     bad_partial = client.get("/partials/event/badminton?division=girls_singles")
@@ -1054,3 +1185,134 @@ def test_developer_team_promotion_and_developers_page(client: TestClient):
         img_resp = client.get(img_url)
         assert img_resp.status_code == 200
         assert len(img_resp.content) > 1000
+
+
+def test_simplified_admin_manage_squad_search_and_plain_stats(client: TestClient):
+    def _sample_png() -> bytes:
+        buf = io.BytesIO()
+        Image.new("RGB", (120, 120), color=(144, 39, 36)).save(buf, format="PNG")
+        return buf.getvalue()
+
+    # Register 2 Boys and 1 Girl for Cricket
+    for gender, roll, name, spec in [
+        ("boys", "23AHS101", "Karthik Reddy", "Right-Hand Batsman"),
+        ("boys", "23AHS102", "Pradeep Varma", "Right-Arm Fast/Medium Bowler"),
+        ("girls", "23MLT299", "Sneha Rao", "Batting All-Rounder"),
+    ]:
+        r = client.post(
+            "/player/register/cricket",
+            data={
+                "gender": gender,
+                "roll_no": roll,
+                "full_name": name,
+                "year": "B.Sc. 2nd Year",
+                "department": "B.Sc. (MLT)",
+                "player_spec": spec,
+            },
+            files={"photo": (f"{roll}.png", _sample_png(), "image/png")},
+        )
+        assert r.status_code == 201
+
+    csrf = _login_and_get_csrf(client)
+    events = client.get("/api/events").json()
+    cricket_ev = next(e for e in events if e["slug"] == "cricket")
+    boys_team = client.get("/api/events/cricket/bracket?division=boys").json()["teams"][0]
+    tid = boys_team["id"]
+
+    # 1. Admin opens /admin default view -> sees organized guide, plain team table, and no Extra Stats JSON
+    admin_home = client.get("/admin")
+    assert admin_home.status_code == 200
+    assert "Manage Squad" in admin_home.text
+    assert "Top Performer / Note" in admin_home.text
+    assert "Extra Stats JSON" not in admin_home.text
+
+    # 2. Manage Squad drawer shows eligible boys and excludes girls
+    drawer = client.get(
+        f"/admin?section=events&event_id={cricket_ev['id']}&division=boys&manage_team_id={tid}"
+    )
+    assert drawer.status_code == 200
+    assert f"Select Players for {boys_team['name']}" in drawer.text
+    assert "23AHS101" in drawer.text
+    assert "23AHS102" in drawer.text
+    assert "23MLT299" not in drawer.text
+
+    # Grab all registration IDs from DB for squad POST & security check
+    from app.models import PlayerRegistration
+
+    with SessionLocal() as db:
+        p1 = db.query(PlayerRegistration).filter_by(roll_no="23AHS101").one().id
+        p2 = db.query(PlayerRegistration).filter_by(roll_no="23AHS102").one().id
+        p_girl = db.query(PlayerRegistration).filter_by(roll_no="23MLT299").one().id
+
+    # CSRF check & unauthenticated check
+    assert client.post(f"/admin/teams/{tid}/squad", data={"csrf_token": "bad"}).status_code == 403
+    with TestClient(app) as anon:
+        unauth = anon.post(f"/admin/teams/{tid}/squad", data={"csrf_token": "x"}, follow_redirects=False)
+        assert unauth.status_code == 303
+
+    # 3. Draft both boys into boys_team (attempting to pass p_girl must be ignored safely)
+    save_squad = client.post(
+        f"/admin/teams/{tid}/squad",
+        data={
+            "csrf_token": csrf,
+            "captain_player_id": str(p1),
+            "vice_captain_player_id": str(p2),
+            "player_ids": [str(p1), str(p2), str(p_girl)],
+        },
+        follow_redirects=False,
+    )
+    assert save_squad.status_code == 303
+    api_team = client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]
+    rolls = [p["roll_no"] for p in api_team["players"]]
+    assert set(rolls) == {"23AHS101", "23AHS102"}
+    assert "23MLT299" not in rolls
+    assert "Karthik Reddy (23AHS101)" in api_team["captain"]
+    assert "Pradeep Varma (23AHS102)" in api_team["vice_captain"]
+
+    # 4. Uncheck Pradeep (p2) in Manage Squad -> moves Pradeep back to Waiting for Team & searchable
+    client.post(
+        f"/admin/teams/{tid}/squad",
+        data={
+            "csrf_token": csrf,
+            "captain_player_id": str(p1),
+            "vice_captain_player_id": "",
+            "player_ids": [str(p1)],
+        },
+        follow_redirects=False,
+    )
+    wait_list = client.get(f"/admin?section=players&event_id={cricket_ev['id']}&unassigned=1&q=Pradeep")
+    assert wait_list.status_code == 200
+    wait_main = wait_list.text.split("<main")[1]
+    assert "23AHS102" in wait_main
+    assert "23AHS101" not in wait_main
+
+    # 5. Plain Top Performer & Highlight inputs save cleanly without raw JSON
+    upd_plain = client.post(
+        f"/admin/teams/{tid}/update",
+        data={
+            "csrf_token": csrf,
+            "name": boys_team["name"],
+            "captain": "Karthik Reddy (23AHS101)",
+            "vice_captain": "",
+            "details": "Official batch cricket team",
+            "played": "1",
+            "won": "1",
+            "lost": "0",
+            "points": "4",
+            "use_plain_extra": "1",
+            "top_performer": "Karthik (55*)",
+            "extra_note": "NRR +1.45",
+        },
+        follow_redirects=False,
+    )
+    assert upd_plain.status_code == 303
+    extra_saved = client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]["extra"]
+    assert extra_saved["Top Performer"] == "Karthik (55*)"
+    assert extra_saved["Highlight"] == "NRR +1.45"
+
+    # 6. Fixtures tab uses clear human round names
+    fixtures = client.get(f"/admin?section=fixtures&event_id={cricket_ev['id']}")
+    assert fixtures.status_code == 200
+    assert "Quarter-Final • Match 1" in fixtures.text
+    assert "Semi-Final 1" in fixtures.text
+    assert "Grand Final" in fixtures.text

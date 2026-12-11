@@ -5,23 +5,682 @@
 <div class="section-header-bar glass-panel">
   <div>
     <h2>Admin Control Panel</h2>
-    <p class="section-sub">Manage tabs, slider, finance, registered players, team squads, brackets &amp; stats.</p>
+    <p class="section-sub">Simple 3-step coordinator controls: review Players, draft Teams &amp; Squads, and update Match Winners.</p>
   </div>
   <div style="display:flex; gap:8px; flex-wrap:wrap;">
-    <a href="/admin?section=tabs" class="btn btn-sm {% if section == 'tabs' %}btn-gold{% else %}btn-ghost{% endif %}">Tabs</a>
-    <a href="/admin?section=slides" class="btn btn-sm {% if section == 'slides' %}btn-gold{% else %}btn-ghost{% endif %}">Slider</a>
-    <a href="/admin?section=finance" class="btn btn-sm {% if section == 'finance' %}btn-gold{% else %}btn-ghost{% endif %}">Finance</a>
-    <a href="/admin?section=players{% if event_filter_id %}&event_id={{ event_filter_id }}{% endif %}" class="btn btn-sm {% if section == 'players' %}btn-gold{% else %}btn-ghost{% endif %}">Registered Players</a>
-    <a href="/admin?section=events{% if selected_event %}&event_id={{ selected_event.id }}{% endif %}" class="btn btn-sm {% if section == 'events' %}btn-gold{% else %}btn-ghost{% endif %}">Events &amp; Teams</a>
-    <a href="/admin?section=fixtures{% if selected_event %}&event_id={{ selected_event.id }}{% endif %}" class="btn btn-sm {% if section == 'fixtures' %}btn-gold{% else %}btn-ghost{% endif %}">Fixtures &amp; Bracket</a>
+    <a href="/admin?section=players{% if event_filter_id %}&event_id={{ event_filter_id }}{% endif %}" class="btn btn-sm {% if section == 'players' %}btn-gold{% else %}btn-ghost{% endif %}">
+      1. Players{% if unassigned_count and section == 'players' %} ({{ unassigned_count }} waiting){% endif %}
+    </a>
+    <a href="/admin?section=events{% if selected_event %}&event_id={{ selected_event.id }}{% endif %}" class="btn btn-sm {% if section == 'events' %}btn-gold{% else %}btn-ghost{% endif %}">
+      2. Teams &amp; Squads
+    </a>
+    <a href="/admin?section=fixtures{% if selected_event %}&event_id={{ selected_event.id }}{% endif %}" class="btn btn-sm {% if section == 'fixtures' %}btn-gold{% else %}btn-ghost{% endif %}">
+      3. Matches &amp; Winners
+    </a>
+    <a href="/admin?section=tabs" class="btn btn-sm {% if section == 'tabs' %}btn-gold{% else %}btn-ghost{% endif %}">
+      4. Menu Tabs
+    </a>
+    <a href="/admin?section=slides" class="btn btn-sm {% if section == 'slides' %}btn-gold{% else %}btn-ghost{% endif %}">
+      5. Home Slider
+    </a>
+    <a href="/admin?section=finance" class="btn btn-sm {% if section == 'finance' %}btn-gold{% else %}btn-ghost{% endif %}">
+      6. Finance
+    </a>
   </div>
+</div>
+
+<div class="admin-guide-bar glass-panel-inner">
+  <span class="admin-guide-step {% if section == 'players' %}is-current{% endif %}">
+    <strong>Step 1:</strong> Check <em>Players</em> who registered online
+  </span>
+  <span class="admin-guide-arrow" aria-hidden="true">→</span>
+  <span class="admin-guide-step {% if section == 'events' %}is-current{% endif %}">
+    <strong>Step 2:</strong> In <em>Teams &amp; Squads</em>, click <strong>Manage Squad</strong> on any team (<code>2K24 AHS</code>, etc.) to add players &amp; set Captain
+  </span>
+  <span class="admin-guide-arrow" aria-hidden="true">→</span>
+  <span class="admin-guide-step {% if section == 'fixtures' %}is-current{% endif %}">
+    <strong>Step 3:</strong> Pick <em>Match Winners</em> to update the live Tree Graph
+  </span>
 </div>
 
 {% if msg %}
 <div class="alert-banner">{{ msg }}</div>
 {% endif %}
 
-<!-- 1. TABS MANAGER -->
+<!-- 1. REGISTERED PLAYERS MANAGER -->
+{% if section == 'players' %}
+<div class="glass-panel" style="padding:18px; margin-bottom:18px; display:flex; flex-direction:column; gap:12px;">
+  <form method="get" action="/admin" class="admin-search-row">
+    <input type="hidden" name="section" value="players" />
+    {% if event_filter_id %}<input type="hidden" name="event_id" value="{{ event_filter_id }}" />{% endif %}
+    {% if gender_filter %}<input type="hidden" name="gender" value="{{ gender_filter }}" />{% endif %}
+    <input
+      type="search"
+      name="q"
+      value="{{ search_query }}"
+      class="form-control"
+      placeholder="Search registered student by Name, Roll No, or Department..."
+      aria-label="Search registered players"
+    />
+    <label class="admin-check-pill">
+      <input type="checkbox" name="unassigned" value="1" {% if unassigned_only %}checked{% endif %} />
+      Waiting for Team Only ({{ unassigned_count }})
+    </label>
+    <button type="submit" class="btn btn-gold btn-sm">Filter</button>
+    {% if search_query or unassigned_only or event_filter_id or gender_filter %}
+    <a href="/admin?section=players" class="btn btn-ghost btn-sm">Reset</a>
+    {% endif %}
+  </form>
+
+  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+    <strong style="color:var(--maroon); margin-right:4px; font-size:13px;">Sport:</strong>
+    <a href="/admin?section=players{% if gender_filter %}&gender={{ gender_filter }}{% endif %}{% if unassigned_only %}&unassigned=1{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}" class="btn btn-sm {% if not event_filter_id %}btn-gold{% else %}btn-ghost{% endif %}">
+      All Events
+    </a>
+    {% for ev in events %}
+    <a href="/admin?section=players&event_id={{ ev.id }}{% if gender_filter %}&gender={{ gender_filter }}{% endif %}{% if unassigned_only %}&unassigned=1{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}" class="btn btn-sm {% if event_filter_id == ev.id %}btn-gold{% else %}btn-ghost{% endif %}">
+      {{ loop.index }}. {{ ev.name }} ({{ event_reg_counts.get(ev.id, 0) }})
+    </a>
+    {% endfor %}
+  </div>
+
+  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+    <strong style="color:var(--maroon); margin-right:4px; font-size:13px;">Category:</strong>
+    <a href="/admin?section=players{% if event_filter_id %}&event_id={{ event_filter_id }}{% endif %}{% if unassigned_only %}&unassigned=1{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}" class="btn btn-sm {% if not gender_filter %}btn-gold{% else %}btn-ghost{% endif %}">All (Boys &amp; Girls)</a>
+    <a href="/admin?section=players{% if event_filter_id %}&event_id={{ event_filter_id }}{% endif %}&gender=boys{% if unassigned_only %}&unassigned=1{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}" class="btn btn-sm {% if gender_filter == 'boys' %}btn-gold{% else %}btn-ghost{% endif %}">Boys Only</a>
+    <a href="/admin?section=players{% if event_filter_id %}&event_id={{ event_filter_id }}{% endif %}&gender=girls{% if unassigned_only %}&unassigned=1{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}" class="btn btn-sm {% if gender_filter == 'girls' %}btn-gold{% else %}btn-ghost{% endif %}">Girls Only</a>
+  </div>
+</div>
+
+<div class="glass-panel glass-table-wrap">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+    <div>
+      <h3 style="margin:0; color:var(--maroon);">Registered Players ({{ players_list|length }})</h3>
+      <p class="section-sub">Tip: To draft several students into a batch team at once, open <a href="/admin?section=events" class="bt-inline-link">2. Teams &amp; Squads</a> and click <strong>Manage Squad</strong>.</p>
+    </div>
+    <a href="/admin?section=events" class="btn btn-gold btn-sm">Open Teams &amp; Squads →</a>
+  </div>
+
+  {% if players_list %}
+  <table class="glass-table">
+    <thead>
+      <tr>
+        <th>Student &amp; Photo</th>
+        <th>Class &amp; Event Role</th>
+        <th>Assign Team &amp; Captain Role</th>
+        <th>Player Login Password</th>
+        <th>Remove</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in players_list %}
+      {% set ev_teams = teams_by_event_division.get((p.event_id, p.gender), []) %}
+      <tr>
+        <td>
+          <div style="display:flex; align-items:center; gap:10px;">
+            {% if p.photo_url %}
+            <img src="{{ p.photo_url }}" alt="{{ p.full_name }}" class="player-avatar" loading="lazy" />
+            {% else %}
+            <span class="player-avatar player-avatar-fallback" aria-hidden="true">{{ p.full_name[:1]|upper }}</span>
+            {% endif %}
+            <div>
+              <strong>{{ p.full_name }}</strong>
+              <div style="font-size:12px; color:var(--maroon); font-weight:700;">{{ p.roll_no }} • <span style="color:var(--terracotta);">{{ p.gender|title }}</span></div>
+              {% if p.phone %}<div style="font-size:11.5px;">Ph: {{ p.phone }}</div>{% endif %}
+            </div>
+          </div>
+        </td>
+        <td>
+          <span class="pill-badge">{{ p.event.name }}</span>
+          <div style="font-size:12px; font-weight:600; margin-top:4px;">{{ p.year }} • {{ p.department }}</div>
+          <div style="margin-top:2px; font-size:12px; color:var(--maroon); font-weight:600;">{{ p.player_spec }}</div>
+          {% if p.secondary_spec %}<div style="font-size:11px;">{{ p.secondary_spec }}</div>{% endif %}
+        </td>
+        <td style="min-width:265px;">
+          <div style="margin-bottom:6px;">
+            {% if p.team %}
+            <span class="pill-badge pill-badge-gold">{{ p.team.name }} • {{ p.team_role.replace('_', ' ')|title }}</span>
+            {% else %}
+            <span class="pill-badge">Waiting for Team</span>
+            {% endif %}
+          </div>
+          <form method="post" action="/admin/players/{{ p.id }}/assign" style="display:flex; flex-direction:column; gap:6px;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <input type="hidden" name="filter_event_id" value="{{ event_filter_id or '' }}" />
+            <input type="hidden" name="filter_gender" value="{{ gender_filter or '' }}" />
+            <select name="team_id" class="form-control" aria-label="Assign team for {{ p.roll_no }}">
+              <option value="">-- Unassigned (Remove from Team) --</option>
+              {% for tm in ev_teams %}
+              <option value="{{ tm.id }}" {% if p.team_id == tm.id %}selected{% endif %}>{{ tm.name }}{% if ev_teams|length > 8 %} [{{ division_label(tm.division) }}]{% endif %}</option>
+              {% endfor %}
+            </select>
+            <div style="display:flex; gap:6px;">
+              <select name="team_role" class="form-control" aria-label="Role for {{ p.roll_no }}">
+                <option value="player" {% if p.team_role == 'player' %}selected{% endif %}>Player</option>
+                <option value="captain" {% if p.team_role == 'captain' %}selected{% endif %}>Captain</option>
+                <option value="vice_captain" {% if p.team_role == 'vice_captain' %}selected{% endif %}>Vice-Captain</option>
+              </select>
+              <button type="submit" class="btn btn-gold btn-sm">Assign</button>
+            </div>
+          </form>
+        </td>
+        <td>
+          {% if p.team_id %}
+            {% if p.account.password_is_custom %}
+            <span class="pill-badge">Changed by Player</span>
+            {% elif p.account.issued_password %}
+            <div class="pill-badge pill-badge-gold" style="font-family:monospace;">{{ p.account.issued_password }}</div>
+            {% endif %}
+            <form method="post" action="/admin/players/{{ p.id }}/regenerate-password" style="margin-top:6px;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <input type="hidden" name="filter_event_id" value="{{ event_filter_id or '' }}" />
+              <button type="submit" class="btn btn-ghost btn-sm">Reset PW</button>
+            </form>
+          {% else %}
+            <span style="font-size:12px; opacity:0.78;">Auto-generated when placed in a team</span>
+          {% endif %}
+        </td>
+        <td>
+          <form method="post" action="/admin/players/{{ p.id }}/delete" data-confirm="Remove {{ p.full_name }} ({{ p.roll_no }}) permanently?">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <input type="hidden" name="filter_event_id" value="{{ event_filter_id or '' }}" />
+            <button type="submit" class="btn btn-terracotta btn-sm">Delete</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p style="margin:0;">No registered players match this filter{% if event_filter_id %} for the selected sport{% endif %}.</p>
+  {% endif %}
+</div>
+{% endif %}
+
+<!-- 2. EVENTS, BATCH TEAMS & SQUAD SELECTION -->
+{% if section == 'events' and selected_event %}
+<div class="glass-panel" style="padding:16px; margin-bottom:18px; display:flex; flex-direction:column; gap:10px;">
+  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+    <strong style="color:var(--maroon); font-size:13px;">Step A — Pick Sport:</strong>
+    {% for ev in events %}
+    <a href="/admin?section=events&event_id={{ ev.id }}" class="btn btn-sm {% if ev.id == selected_event.id %}btn-gold{% else %}btn-ghost{% endif %}">
+      {{ loop.index }}. {{ ev.name }}
+    </a>
+    {% endfor %}
+  </div>
+  {% if allowed_divisions|length > 1 %}
+  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+    <strong style="color:var(--maroon); font-size:13px;">Step B — Pick Category:</strong>
+    {% for div in allowed_divisions %}
+    <a href="/admin?section=events&event_id={{ selected_event.id }}&division={{ div }}" class="btn btn-sm {% if selected_division == div %}btn-gold{% else %}btn-ghost{% endif %}">
+      {{ division_label(div) }}
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+{% if managed_team %}
+<div class="glass-panel admin-squad-drawer" role="region" aria-label="Manage Squad for {{ managed_team.name }}">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+    <div>
+      <span class="arena-kicker">MANAGE SQUAD • {{ selected_event.name|upper }} • {{ division_label(managed_team.division)|upper }}</span>
+      <h3 style="margin:2px 0 0; color:var(--maroon);">Select Players for {{ managed_team.name }}</h3>
+      <p class="section-sub">Check every student playing for <strong>{{ managed_team.name }}</strong>, pick Captain &amp; Vice-Captain, and click Save Squad.</p>
+    </div>
+    <a href="/admin?section=events&event_id={{ selected_event.id }}&division={{ selected_division }}" class="btn btn-ghost btn-sm">Close ×</a>
+  </div>
+
+  <form method="post" action="/admin/teams/{{ managed_team.id }}/squad">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+    <div class="form-grid" style="margin-bottom:14px;">
+      <div class="form-field">
+        <label for="squad_cap_id">Team Captain</label>
+        <select id="squad_cap_id" name="captain_player_id" class="form-control">
+          <option value="">-- Optional: Pick Captain --</option>
+          {% for ep in event_players %}
+          <option value="{{ ep.id }}" {% if ep.id == managed_captain_id %}selected{% endif %}>{{ ep.full_name }} ({{ ep.roll_no }} • {{ ep.player_spec }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="squad_vc_id">Vice-Captain</label>
+        <select id="squad_vc_id" name="vice_captain_player_id" class="form-control">
+          <option value="">-- Optional: Pick Vice-Captain --</option>
+          {% for ep in event_players %}
+          <option value="{{ ep.id }}" {% if ep.id == managed_vc_id %}selected{% endif %}>{{ ep.full_name }} ({{ ep.roll_no }} • {{ ep.player_spec }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="squadSearchFilter">Quick Find Student</label>
+        <input
+          id="squadSearchFilter"
+          type="search"
+          class="form-control"
+          data-filter-input="manageSquadGrid"
+          placeholder="Type Name, Roll No, or Dept..."
+        />
+      </div>
+    </div>
+
+    {% if event_players %}
+    <div id="manageSquadGrid" class="wizard-players-grid" style="margin-bottom:14px;">
+      {% for ep in event_players %}
+      <label
+        class="wizard-player-card"
+        data-filter-item
+        data-search-text="{{ (ep.full_name ~ ' ' ~ ep.roll_no ~ ' ' ~ ep.department ~ ' ' ~ ep.year ~ ' ' ~ ep.player_spec)|lower }}"
+      >
+        <input type="checkbox" name="player_ids" value="{{ ep.id }}" {% if ep.id in managed_player_ids %}checked{% endif %} />
+        {% if ep.photo_url %}
+        <img src="{{ ep.photo_url }}" alt="{{ ep.full_name }}" class="player-avatar" loading="lazy" />
+        {% else %}
+        <span class="player-avatar player-avatar-fallback" aria-hidden="true">{{ ep.full_name[:1]|upper }}</span>
+        {% endif %}
+        <div>
+          <strong>{{ ep.full_name }} ({{ ep.roll_no }})</strong>
+          <div style="font-size:12px;">{{ ep.year }} • {{ ep.department }} • <span style="color:var(--maroon); font-weight:600;">{{ ep.player_spec }}</span></div>
+          {% if ep.team_id == managed_team.id %}
+          <div style="font-size:11px; color:#166534; font-weight:700;">In {{ managed_team.name }} ({{ ep.team_role.replace('_', ' ')|title }})</div>
+          {% elif ep.team %}
+          <div style="font-size:11px; color:var(--terracotta); font-weight:600;">Currently in: {{ ep.team.name }} (checking moves them here)</div>
+          {% else %}
+          <div style="font-size:11px; color:var(--espresso);">Available</div>
+          {% endif %}
+        </div>
+      </label>
+      {% endfor %}
+    </div>
+    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+      <button type="submit" class="btn btn-gold">Save Squad for {{ managed_team.name }}</button>
+      <a href="/admin?section=events&event_id={{ selected_event.id }}&division={{ selected_division }}" class="btn btn-ghost btn-sm">Cancel</a>
+    </div>
+    {% else %}
+    <div class="glass-panel-inner" style="padding:14px;">
+      <p style="margin:0;">No {{ selected_gender|title }} players have registered for <strong>{{ selected_event.name }}</strong> yet. Ask students to register at <code>/player/register</code> first.</p>
+    </div>
+    {% endif %}
+  </form>
+</div>
+{% endif %}
+
+<div class="glass-panel glass-table-wrap" style="margin-bottom:20px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+    <div>
+      <h3 style="margin:0; color:var(--maroon);">Batch Teams, Squads &amp; Points — {{ selected_event.name }} ({{ division_label(selected_division) }} • {{ selected_teams|length }} / 8)</h3>
+      <p class="section-sub">Click <strong>Manage Squad</strong> on any team to select its registered students, or upload a team logo and update points.</p>
+    </div>
+    <a href="/events/{{ selected_event.slug }}?division={{ selected_division }}" class="btn btn-ghost btn-sm">View Public Bracket ↗</a>
+  </div>
+
+  <table class="glass-table">
+    <thead>
+      <tr>
+        <th>Team Name &amp; Captains</th>
+        <th>Team Logo &amp; Drafted Squad</th>
+        <th>Match Scoreboard</th>
+        <th>Top Performer / Note</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for t in selected_teams %}
+      {% set t_extra = parse_extra(t.stats) %}
+      <tr>
+        <td style="min-width:190px;">
+          <form id="team-form-{{ t.id }}" method="post" action="/admin/teams/{{ t.id }}/update" enctype="multipart/form-data"></form>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" form="team-form-{{ t.id }}" />
+          <input type="hidden" name="use_plain_extra" value="1" form="team-form-{{ t.id }}" />
+          <label class="admin-mini-label">Team Name</label>
+          <input name="name" value="{{ t.name }}" class="form-control" style="margin-bottom:6px;" form="team-form-{{ t.id }}" />
+          <label class="admin-mini-label">Captain (Auto-synced from Squad)</label>
+          <input name="captain" value="{{ t.captain }}" class="form-control" style="margin-bottom:6px;" placeholder="Set via Manage Squad or type name" form="team-form-{{ t.id }}" />
+          <label class="admin-mini-label">Vice-Captain</label>
+          <input name="vice_captain" value="{{ t.vice_captain }}" class="form-control" style="margin-bottom:6px;" placeholder="Optional" form="team-form-{{ t.id }}" />
+          <label class="admin-mini-label">Short Squad Note</label>
+          <input name="details" value="{{ t.details }}" class="form-control" placeholder="Squad description" form="team-form-{{ t.id }}" />
+        </td>
+        <td style="min-width:235px;">
+          <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
+            {% if t.logo_url %}
+            <img src="{{ t.logo_url }}" alt="{{ t.name }} logo" class="team-logo-sm" loading="lazy" />
+            <label style="font-size:11px; display:inline-flex; align-items:center; gap:4px; cursor:pointer;">
+              <input type="checkbox" name="remove_logo" value="true" form="team-form-{{ t.id }}" /> Remove Logo
+            </label>
+            {% else %}
+            <span class="pill-badge" style="font-size:11px; padding:2px 8px;">No Logo Yet</span>
+            {% endif %}
+          </div>
+          <label class="admin-mini-label">Upload Team Logo</label>
+          <input name="logo" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="form-control" style="margin-bottom:8px; padding:5px 8px; font-size:12px;" form="team-form-{{ t.id }}" />
+
+          <div style="margin-bottom:8px;">
+            <a href="/admin?section=events&event_id={{ selected_event.id }}&division={{ selected_division }}&manage_team_id={{ t.id }}" class="btn btn-gold btn-sm">
+              Manage Squad ({{ t.players|length }} Players)
+            </a>
+          </div>
+
+          {% if t.players %}
+          <div style="display:flex; flex-wrap:wrap; gap:4px;">
+            {% for p in sort_team_players(t.players) %}
+            <span class="pill-badge" style="font-size:11px; padding:2px 8px;">
+              {{ p.full_name }} ({{ p.roll_no }}){% if p.team_role == 'captain' %} ★C{% elif p.team_role == 'vice_captain' %} VC{% endif %}
+            </span>
+            {% endfor %}
+          </div>
+          {% else %}
+          <small style="opacity:0.78;">No registered students drafted yet — click Manage Squad above.</small>
+          {% endif %}
+        </td>
+        <td style="min-width:195px;">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <div>
+              <label class="admin-mini-label">Played</label>
+              <input name="played" type="number" min="0" value="{{ t.stats.played if t.stats else 0 }}" class="form-control" form="team-form-{{ t.id }}" />
+            </div>
+            <div>
+              <label class="admin-mini-label">Won</label>
+              <input name="won" type="number" min="0" value="{{ t.stats.won if t.stats else 0 }}" class="form-control" form="team-form-{{ t.id }}" />
+            </div>
+            <div>
+              <label class="admin-mini-label">Lost</label>
+              <input name="lost" type="number" min="0" value="{{ t.stats.lost if t.stats else 0 }}" class="form-control" form="team-form-{{ t.id }}" />
+            </div>
+            <div>
+              <label class="admin-mini-label">Points</label>
+              <input name="points" type="number" min="0" value="{{ t.stats.points if t.stats else 0 }}" class="form-control" form="team-form-{{ t.id }}" />
+            </div>
+          </div>
+        </td>
+        <td style="min-width:180px;">
+          <label class="admin-mini-label">Top Performer (Optional)</label>
+          <input name="top_performer" value="{{ t_extra.get('Top Performer', '') }}" class="form-control" style="margin-bottom:6px;" placeholder="e.g. Arjun (42 runs)" form="team-form-{{ t.id }}" />
+          <label class="admin-mini-label">Team Highlight (Optional)</label>
+          <input name="extra_note" value="{{ t_extra.get('Highlight', '') }}" class="form-control" placeholder="e.g. Net Run Rate +1.2" form="team-form-{{ t.id }}" />
+        </td>
+        <td>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            <button type="submit" class="btn btn-gold btn-sm" form="team-form-{{ t.id }}">Save</button>
+            <form method="post" action="/admin/teams/{{ t.id }}/delete" data-confirm="Delete team '{{ t.name }}'? Any drafted students will become unassigned.">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <button type="submit" class="btn btn-terracotta btn-sm" style="width:100%;">Delete</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<!-- ADVANCED / SECONDARY: ADD OR REPLACE A TEAM SLOT + EDIT EVENT DESCRIPTION -->
+<details class="glass-panel admin-secondary-box" style="margin-bottom:20px;" {% if create_step %}open{% endif %}>
+  <summary class="admin-secondary-summary">
+    + Advanced: Add or Replace One of the 8 Team Slots (or Edit Event Description)
+  </summary>
+  <div style="padding-top:14px;">
+    {% if not create_step %}
+    <p class="section-sub" style="margin-bottom:12px;">
+      Most organizers do NOT need this because all 8 official batch teams (<code>2K22 MLT</code> – <code>Diploma</code>) are already set up. Use this only if you need to replace a team slot with a custom squad.
+    </p>
+    <a href="/admin?section=events&create_step=1&event_id={{ selected_event.id }}&division={{ selected_division }}" class="btn btn-gold btn-sm">+ Create / Replace Team Slot</a>
+    {% elif create_step == '1' %}
+    <form method="get" action="/admin" class="form-grid" style="align-items:end;">
+      <input type="hidden" name="section" value="events" />
+      <input type="hidden" name="create_step" value="2" />
+      <div class="form-field">
+        <label for="wizard_event_id">Step 1A: Select Sport *</label>
+        <select
+          id="wizard_event_id"
+          name="event_id"
+          class="form-control"
+          data-wizard-event
+          data-event-divisions-json="{{ event_divisions_json }}"
+          required
+        >
+          {% for ev in events %}
+          <option value="{{ ev.id }}" {% if ev.id == selected_event.id %}selected{% endif %}>
+            {{ loop.index }}. {{ ev.name }} ({{ event_reg_counts.get(ev.id, 0) }} Players)
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="wizard_division">Step 1B: Category / Sub-Bracket *</label>
+        <select id="wizard_division" name="division" class="form-control" data-wizard-division required>
+          {% for div in allowed_divisions %}
+          <option value="{{ div }}" {% if selected_division == div %}selected{% endif %}>{{ division_label(div) }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button type="submit" class="btn btn-gold">Next →</button>
+        <a href="/admin?section=events&event_id={{ selected_event.id }}" class="btn btn-ghost btn-sm">Cancel</a>
+      </div>
+    </form>
+    {% elif create_step == '2' %}
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+      <strong style="color:var(--maroon); font-size:15px;">
+        Step 2: Create {{ selected_event.name }} — {{ division_label(selected_division) }} Team ({{ selected_teams|length }} / 8)
+      </strong>
+      <a href="/admin?section=events&create_step=1&event_id={{ selected_event.id }}&division={{ selected_division }}" class="btn btn-ghost btn-sm">← Change Sport / Category</a>
+    </div>
+
+    <form method="post" action="/admin/events/{{ selected_event.id }}/teams/create" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <input type="hidden" name="division" value="{{ selected_division }}" />
+      {% if selected_teams|length >= 8 %}
+      <div class="form-field" style="grid-column:1 / -1;">
+        <div class="alert-banner" style="margin-bottom:8px;">
+          {{ selected_event.name }} ({{ division_label(selected_division) }}) already has 8 / 8 teams. Choose which existing slot to replace:
+        </div>
+        <label>Replace Existing {{ division_label(selected_division) }} Team Slot *</label>
+        <select name="replace_team_id" class="form-control" required>
+          {% for old_tm in selected_teams|reverse %}
+          <option value="{{ old_tm.id }}">{{ old_tm.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endif %}
+      <div class="form-field">
+        <label>Team Name *</label>
+        <input name="name" class="form-control" placeholder="e.g. CSE Titans XI" required />
+      </div>
+      <div class="form-field">
+        <label>Team Details</label>
+        <input name="details" class="form-control" placeholder="Department squad description" />
+      </div>
+      <div class="form-field">
+        <label>Assign Captain (from {{ selected_event.name }} players)</label>
+        <select name="captain_player_id" class="form-control">
+          <option value="">-- Optional: Select Captain --</option>
+          {% for ep in event_players %}
+          <option value="{{ ep.id }}">{{ ep.full_name }} ({{ ep.roll_no }} • {{ ep.player_spec }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-field">
+        <label>Assign Vice-Captain (from {{ selected_event.name }} players)</label>
+        <select name="vice_captain_player_id" class="form-control">
+          <option value="">-- Optional: Select Vice-Captain --</option>
+          {% for ep in event_players %}
+          <option value="{{ ep.id }}">{{ ep.full_name }} ({{ ep.roll_no }} • {{ ep.player_spec }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-field">
+        <label>Captain Name Fallback (if no player picked)</label>
+        <input name="captain" class="form-control" placeholder="Optional manual captain label" />
+      </div>
+      <div class="form-field">
+        <label>Vice-Captain Name Fallback (Optional)</label>
+        <input name="vice_captain" class="form-control" placeholder="Optional manual vice-captain label" />
+      </div>
+
+      <div style="grid-column:1 / -1; margin-top:4px;">
+        <label style="display:block; font-size:12px; font-weight:700; color:var(--maroon); margin-bottom:8px;">
+          Registered {{ selected_gender|title }} Players for {{ selected_event.name }} ({{ event_players|length }} found):
+        </label>
+        {% if event_players %}
+        <div class="wizard-players-grid">
+          {% for ep in event_players %}
+          <label class="wizard-player-card">
+            <input type="checkbox" name="player_ids" value="{{ ep.id }}" />
+            {% if ep.photo_url %}
+            <img src="{{ ep.photo_url }}" alt="{{ ep.full_name }}" class="player-avatar" loading="lazy" />
+            {% else %}
+            <span class="player-avatar player-avatar-fallback" aria-hidden="true">{{ ep.full_name[:1]|upper }}</span>
+            {% endif %}
+            <div>
+              <strong>{{ ep.full_name }} ({{ ep.roll_no }})</strong>
+              <div style="font-size:12px;">{{ ep.year }} • {{ ep.department }} • <span style="color:var(--maroon); font-weight:600;">{{ ep.player_spec }}</span></div>
+              {% if ep.team %}
+              <div style="font-size:11px; color:var(--terracotta); font-weight:600;">Currently in: {{ ep.team.name }}</div>
+              {% else %}
+              <div style="font-size:11px; color:var(--espresso);">Available</div>
+              {% endif %}
+            </div>
+          </label>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="glass-panel-inner" style="padding:12px;">
+          <p style="margin:0; font-size:13px;">No players have registered for {{ selected_event.name }} yet.</p>
+        </div>
+        {% endif %}
+      </div>
+
+      <div style="grid-column:1 / -1; display:flex; gap:8px;">
+        <button type="submit" class="btn btn-gold">Create {{ selected_event.name }} Team</button>
+        <a href="/admin?section=events&event_id={{ selected_event.id }}" class="btn btn-ghost btn-sm">Cancel</a>
+      </div>
+    </form>
+    {% endif %}
+
+    <hr style="border:none; border-top:1.5px solid var(--taupe); margin:18px 0;" />
+    <h4 style="margin:0 0 10px; color:var(--maroon);">Edit Event Details: {{ selected_event.name }}</h4>
+    <form method="post" action="/admin/events/{{ selected_event.id }}/update" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <div class="form-field"><label>Event Name</label><input name="name" value="{{ selected_event.name }}" class="form-control" required /></div>
+      <div class="form-field"><label>Subtitle</label><input name="subtitle" value="{{ selected_event.subtitle }}" class="form-control" /></div>
+      <div class="form-field"><label>Order</label><input name="display_order" type="number" value="{{ selected_event.display_order }}" class="form-control" /></div>
+      <div class="form-field" style="grid-column:1 / -1;"><label>Description</label><textarea name="description" class="form-control" rows="2">{{ selected_event.description }}</textarea></div>
+      <div><button type="submit" class="btn btn-gold btn-sm">Save Event Details</button></div>
+    </form>
+  </div>
+</details>
+{% endif %}
+
+<!-- 3. FIXTURES & BRACKET MANAGER -->
+{% if section == 'fixtures' and selected_event %}
+{% set slot_labels = {
+  'R1_1': 'Quarter-Final • Match 1',
+  'R1_2': 'Quarter-Final • Match 2',
+  'R1_3': 'Quarter-Final • Match 3',
+  'R1_4': 'Quarter-Final • Match 4',
+  'SF_1': 'Semi-Final 1',
+  'SF_2': 'Semi-Final 2',
+  'FINAL': 'Grand Final'
+} %}
+<div class="glass-panel" style="padding:16px; margin-bottom:18px; display:flex; flex-direction:column; gap:10px;">
+  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+    <strong style="color:var(--maroon); font-size:13px;">Step A — Pick Sport:</strong>
+    {% for ev in events %}
+    <a href="/admin?section=fixtures&event_id={{ ev.id }}" class="btn btn-sm {% if ev.id == selected_event.id %}btn-gold{% else %}btn-ghost{% endif %}">
+      {{ loop.index }}. {{ ev.name }}
+    </a>
+    {% endfor %}
+  </div>
+  {% if allowed_divisions|length > 1 %}
+  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+    <strong style="color:var(--maroon); font-size:13px;">Step B — Pick Category:</strong>
+    {% for div in allowed_divisions %}
+    <a href="/admin?section=fixtures&event_id={{ selected_event.id }}&division={{ div }}" class="btn btn-sm {% if selected_division == div %}btn-gold{% else %}btn-ghost{% endif %}">
+      {{ division_label(div) }}
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+<div class="glass-panel glass-table-wrap">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+    <h3 style="margin:0; color:var(--maroon);">Matches &amp; Winners — {{ selected_event.name }} ({{ division_label(selected_division) }})</h3>
+    <a href="/events/{{ selected_event.slug }}?division={{ selected_division }}" class="btn btn-ghost btn-sm">View Live Bracket ↗</a>
+  </div>
+  <p class="section-sub" style="margin-bottom:14px;">
+    Pick a <strong>Winner</strong> on Quarter-Final Matches 1–4 and click <strong>Update</strong> — Semi-Finals and Grand Final automatically fill in!
+  </p>
+
+  <table class="glass-table">
+    <thead>
+      <tr>
+        <th>Match</th>
+        <th>Team 1</th>
+        <th>Team 2</th>
+        <th>Final Score</th>
+        <th>Winner (Advances Next Round)</th>
+        <th>Save</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for slot in ["R1_1", "R1_2", "R1_3", "R1_4", "SF_1", "SF_2", "FINAL"] %}
+        {% set m = by_slot.get(slot) %}
+        <tr>
+          <td>
+            <form id="match-form-{{ slot }}" method="post" action="/admin/events/{{ selected_event.id }}/matches/{{ slot }}/update"></form>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" form="match-form-{{ slot }}" />
+            <input type="hidden" name="division" value="{{ selected_division }}" form="match-form-{{ slot }}" />
+            <strong>{{ slot_labels.get(slot, slot) }}</strong>
+          </td>
+          {% if m.round_name == 'round1' %}
+          <td>
+            <select name="team1_id" class="form-control" form="match-form-{{ slot }}">
+              <option value="">-- Select --</option>
+              {% for t in selected_teams %}
+              <option value="{{ t.id }}" {% if m.team1_id == t.id %}selected{% endif %}>{{ t.name }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          <td>
+            <select name="team2_id" class="form-control" form="match-form-{{ slot }}">
+              <option value="">-- Select --</option>
+              {% for t in selected_teams %}
+              <option value="{{ t.id }}" {% if m.team2_id == t.id %}selected{% endif %}>{{ t.name }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          {% else %}
+          <td>
+            {% set t1 = (selected_teams | selectattr('id', 'equalto', m.team1_id) | first) if m.team1_id else none %}
+            <strong>{{ t1.name if t1 else "Winner of Previous Round" }}</strong>
+          </td>
+          <td>
+            {% set t2 = (selected_teams | selectattr('id', 'equalto', m.team2_id) | first) if m.team2_id else none %}
+            <strong>{{ t2.name if t2 else "Winner of Previous Round" }}</strong>
+          </td>
+          {% endif %}
+          <td><input name="score" value="{{ m.score }}" class="form-control" placeholder="e.g. 164/4 vs 151/8" form="match-form-{{ slot }}" /></td>
+          <td>
+            <select name="winner_id" class="form-control" form="match-form-{{ slot }}">
+              <option value="">-- Not Played Yet --</option>
+              {% for t in selected_teams %}
+                {% if t.id == m.team1_id or t.id == m.team2_id %}
+                <option value="{{ t.id }}" {% if m.winner_id == t.id %}selected{% endif %}>{{ t.name }}</option>
+                {% endif %}
+              {% endfor %}
+            </select>
+          </td>
+          <td><button type="submit" class="btn btn-gold btn-sm" form="match-form-{{ slot }}">Update</button></td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<!-- 4. MENU TABS MANAGER -->
 {% if section == 'tabs' %}
 <div class="glass-panel" style="padding:20px; margin-bottom:20px;">
   <h3 style="margin-top:0; color:var(--maroon);">Add New Menu Tab</h3>
@@ -32,14 +691,14 @@
       <input name="title" class="form-control" placeholder="e.g. Sponsors" required />
     </div>
     <div class="form-field">
-      <label>Order</label>
+      <label>Display Order</label>
       <input name="display_order" type="number" class="form-control" value="5" />
     </div>
     <div class="form-field">
-      <label>Visibility</label>
+      <label>Who Can View It?</label>
       <select name="is_public" class="form-control">
-        <option value="true">Public</option>
-        <option value="false">Private (Admin only)</option>
+        <option value="true">Public (All Students &amp; Visitors)</option>
+        <option value="false">Private (Admin Only)</option>
       </select>
     </div>
     <div class="form-field" style="grid-column:1 / -1;">
@@ -60,7 +719,7 @@
 </div>
 
 <div class="glass-panel glass-table-wrap">
-  <h3 style="margin-top:0; color:var(--maroon);">Existing Tabs (Finance &amp; Events are Fixed)</h3>
+  <h3 style="margin-top:0; color:var(--maroon);">Existing Menu Tabs (Finance &amp; Events are Fixed)</h3>
   <table class="glass-table">
     <thead>
       <tr>
@@ -78,7 +737,7 @@
           <form id="tab-form-{{ t.id }}" method="post" action="/admin/tabs/{{ t.id }}/update"></form>
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}" form="tab-form-{{ t.id }}" />
           <input name="title" value="{{ t.title }}" class="form-control" form="tab-form-{{ t.id }}" {% if t.is_fixed %}readonly{% endif %} />
-          {% if t.is_fixed %}<small style="color:var(--maroon);">Fixed</small>{% endif %}
+          {% if t.is_fixed %}<small style="color:var(--maroon);">Fixed System Tab</small>{% endif %}
         </td>
         <td style="width:90px;">
           <input name="display_order" type="number" value="{{ t.display_order }}" class="form-control" form="tab-form-{{ t.id }}" />
@@ -101,7 +760,7 @@
           <div style="display:flex; gap:6px;">
             <button type="submit" class="btn btn-gold btn-sm" form="tab-form-{{ t.id }}">Save</button>
             {% if not t.is_fixed %}
-            <form method="post" action="/admin/tabs/{{ t.id }}/delete">
+            <form method="post" action="/admin/tabs/{{ t.id }}/delete" data-confirm="Delete tab '{{ t.title }}'?">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
               <button type="submit" class="btn btn-terracotta btn-sm">Delete</button>
             </form>
@@ -115,10 +774,10 @@
 </div>
 {% endif %}
 
-<!-- 2. SLIDER MANAGER -->
+<!-- 5. HOME SLIDER MANAGER -->
 {% if section == 'slides' %}
 <div class="glass-panel" style="padding:20px; margin-bottom:20px;">
-  <h3 style="margin-top:0; color:var(--maroon);">Upload New Slider Image (JPG / PNG / WebP, max 5 MB)</h3>
+  <h3 style="margin-top:0; color:var(--maroon);">Upload New Homepage Banner Slide (JPG / PNG / WebP, max 5 MB)</h3>
   <form method="post" action="/admin/slides/create" enctype="multipart/form-data" class="form-grid">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
     <div class="form-field">
@@ -148,7 +807,7 @@
       <tr>
         <th>Preview</th>
         <th>Title &amp; Caption</th>
-        <th>Order / Active</th>
+        <th>Order / Show on Home</th>
         <th>Replace Image</th>
         <th>Actions</th>
       </tr>
@@ -168,7 +827,7 @@
         <td style="width:130px;">
           <input name="display_order" type="number" value="{{ s.display_order }}" class="form-control" style="margin-bottom:6px;" form="slide-form-{{ s.id }}" />
           <select name="active" class="form-control" form="slide-form-{{ s.id }}">
-            <option value="true" {% if s.active %}selected{% endif %}>Active</option>
+            <option value="true" {% if s.active %}selected{% endif %}>Visible</option>
             <option value="false" {% if not s.active %}selected{% endif %}>Hidden</option>
           </select>
         </td>
@@ -178,7 +837,7 @@
         <td>
           <div style="display:flex; gap:6px;">
             <button type="submit" class="btn btn-gold btn-sm" form="slide-form-{{ s.id }}">Save</button>
-            <form method="post" action="/admin/slides/{{ s.id }}/delete">
+            <form method="post" action="/admin/slides/{{ s.id }}/delete" data-confirm="Delete slide '{{ s.title or s.id }}'?">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
               <button type="submit" class="btn btn-terracotta btn-sm">Delete</button>
             </form>
@@ -191,12 +850,12 @@
 </div>
 {% endif %}
 
-<!-- 3. FINANCE MANAGER -->
+<!-- 6. FINANCE MANAGER -->
 {% if section == 'finance' %}
 <div class="glass-panel" style="padding:20px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
   <div>
     <h3 style="margin:0; color:var(--maroon);">Finance Visibility Control</h3>
-    <p class="section-sub">Currently: <strong>{% if finance_is_public %}Public (Visible to Visitors){% else %}Private (Admin Only){% endif %}</strong></p>
+    <p class="section-sub">Currently: <strong>{% if finance_is_public %}Public (Everyone Can View){% else %}Private (Admin Only){% endif %}</strong></p>
   </div>
   <form method="post" action="/admin/finance/visibility" style="display:flex; gap:10px; align-items:center;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
@@ -246,490 +905,12 @@
         <td>{{ entry.expense_date or "-" }}</td>
         <td>₹ {{ "{:,.2f}".format(entry.amount) }}</td>
         <td>
-          <form method="post" action="/admin/finance/{{ entry.id }}/delete">
+          <form method="post" action="/admin/finance/{{ entry.id }}/delete" data-confirm="Delete finance entry '{{ entry.title }}'?">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             <button type="submit" class="btn btn-terracotta btn-sm">Delete</button>
           </form>
         </td>
       </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-{% endif %}
-
-<!-- 3B. REGISTERED PLAYERS MANAGER -->
-{% if section == 'players' %}
-<div class="glass-panel" style="padding:16px; margin-bottom:18px; display:flex; flex-direction:column; gap:10px;">
-  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-    <strong style="color:var(--maroon); margin-right:4px;">Filter by Event:</strong>
-    <a href="/admin?section=players{% if gender_filter %}&gender={{ gender_filter }}{% endif %}" class="btn btn-sm {% if not event_filter_id %}btn-gold{% else %}btn-ghost{% endif %}">
-      All Events
-    </a>
-    {% for ev in events %}
-    <a href="/admin?section=players&event_id={{ ev.id }}{% if gender_filter %}&gender={{ gender_filter }}{% endif %}" class="btn btn-sm {% if event_filter_id == ev.id %}btn-gold{% else %}btn-ghost{% endif %}">
-      {{ loop.index }}. {{ ev.name }} ({{ event_reg_counts.get(ev.id, 0) }})
-    </a>
-    {% endfor %}
-  </div>
-  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-    <strong style="color:var(--maroon); margin-right:4px;">Category:</strong>
-    <a href="/admin?section=players{% if event_filter_id %}&event_id={{ event_filter_id }}{% endif %}" class="btn btn-sm {% if not gender_filter %}btn-gold{% else %}btn-ghost{% endif %}">All (Boys &amp; Girls)</a>
-    <a href="/admin?section=players{% if event_filter_id %}&event_id={{ event_filter_id }}{% endif %}&gender=boys" class="btn btn-sm {% if gender_filter == 'boys' %}btn-gold{% else %}btn-ghost{% endif %}">Boys Only</a>
-    <a href="/admin?section=players{% if event_filter_id %}&event_id={{ event_filter_id }}{% endif %}&gender=girls" class="btn btn-sm {% if gender_filter == 'girls' %}btn-gold{% else %}btn-ghost{% endif %}">Girls Only</a>
-  </div>
-</div>
-
-<div class="glass-panel glass-table-wrap">
-  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
-    <div>
-      <h3 style="margin:0; color:var(--maroon);">Registered Players ({{ players_list|length }})</h3>
-      <p class="section-sub">Assign Captain or Vice-Captain roles, move players into teams for their event, manage system passwords, or delete unwanted entries.</p>
-    </div>
-    <a href="/admin?section=events&create_step=1" class="btn btn-gold btn-sm">+ Create Team From Players</a>
-  </div>
-
-  {% if players_list %}
-  <table class="glass-table">
-    <thead>
-      <tr>
-        <th>Student &amp; Roll No</th>
-        <th>Year &amp; Dept</th>
-        <th>Event &amp; Specialization</th>
-        <th>Team &amp; Role (Captain / VC)</th>
-        <th>System Login Password</th>
-        <th>Delete</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for p in players_list %}
-      {% set ev_teams = teams_by_event_division.get((p.event_id, p.gender), []) %}
-      <tr>
-        <td>
-          <div style="display:flex; align-items:center; gap:10px;">
-            {% if p.photo_url %}
-            <img src="{{ p.photo_url }}" alt="{{ p.full_name }}" class="player-avatar" loading="lazy" />
-            {% else %}
-            <span class="player-avatar player-avatar-fallback" aria-hidden="true">{{ p.full_name[:1]|upper }}</span>
-            {% endif %}
-            <div>
-              <strong>{{ p.full_name }}</strong>
-              <div style="font-size:12px; color:var(--maroon); font-weight:700;">{{ p.roll_no }} • <span style="color:var(--terracotta);">{{ p.gender|title }}</span></div>
-              {% if p.phone %}<div style="font-size:11.5px;">Ph: {{ p.phone }}</div>{% endif %}
-            </div>
-          </div>
-        </td>
-        <td>
-          <div>{{ p.year }}</div>
-          <div style="font-size:12px; font-weight:600;">{{ p.department }}</div>
-        </td>
-        <td>
-          <span class="pill-badge">{{ p.event.name }} ({{ p.gender|title }})</span>
-          <div style="margin-top:4px; font-size:12.5px; font-weight:600; color:var(--maroon);">{{ p.player_spec }}</div>
-          {% if p.secondary_spec %}<div style="font-size:11.5px;">{{ p.secondary_spec }}</div>{% endif %}
-        </td>
-        <td style="min-width:260px;">
-          <form method="post" action="/admin/players/{{ p.id }}/assign" style="display:flex; flex-direction:column; gap:6px;">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-            <input type="hidden" name="filter_event_id" value="{{ event_filter_id or '' }}" />
-            <input type="hidden" name="filter_gender" value="{{ gender_filter or '' }}" />
-            <select name="team_id" class="form-control" aria-label="Assign team for {{ p.roll_no }}">
-              <option value="">-- Unassigned --</option>
-              {% for tm in ev_teams %}
-              <option value="{{ tm.id }}" {% if p.team_id == tm.id %}selected{% endif %}>{{ tm.name }}{% if ev_teams|length > 8 %} [{{ division_label(tm.division) }}]{% endif %}</option>
-              {% endfor %}
-            </select>
-            <div style="display:flex; gap:6px;">
-              <select name="team_role" class="form-control" aria-label="Role for {{ p.roll_no }}">
-                <option value="player" {% if p.team_role == 'player' %}selected{% endif %}>Player</option>
-                <option value="captain" {% if p.team_role == 'captain' %}selected{% endif %}>Captain</option>
-                <option value="vice_captain" {% if p.team_role == 'vice_captain' %}selected{% endif %}>Vice-Captain</option>
-              </select>
-              <button type="submit" class="btn btn-gold btn-sm">Assign</button>
-            </div>
-          </form>
-        </td>
-        <td>
-          {% if p.team_id %}
-            {% if p.account.password_is_custom %}
-            <span class="pill-badge">Changed by Player</span>
-            {% elif p.account.issued_password %}
-            <div class="pill-badge pill-badge-gold" style="font-family:monospace;">{{ p.account.issued_password }}</div>
-            {% endif %}
-            <form method="post" action="/admin/players/{{ p.id }}/regenerate-password" style="margin-top:6px;">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-              <input type="hidden" name="filter_event_id" value="{{ event_filter_id or '' }}" />
-              <button type="submit" class="btn btn-ghost btn-sm">Regenerate PW</button>
-            </form>
-          {% else %}
-            <span style="font-size:12px; opacity:0.75;">Issued when assigned to a team</span>
-          {% endif %}
-        </td>
-        <td>
-          <form method="post" action="/admin/players/{{ p.id }}/delete">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-            <input type="hidden" name="filter_event_id" value="{{ event_filter_id or '' }}" />
-            <button type="submit" class="btn btn-terracotta btn-sm">Delete</button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p style="margin:0;">No players have registered{% if event_filter_id %} for this event{% endif %} yet.</p>
-  {% endif %}
-</div>
-{% endif %}
-
-<!-- 4. EVENTS & 8 TEAMS MANAGER -->
-{% if section == 'events' and selected_event %}
-<!-- FIRST OPTION IN EVENTS & TEAMS: GUIDED CREATE TEAM WIZARD -->
-<div class="glass-panel" style="padding:20px; margin-bottom:20px; border-left:5px solid var(--gold);">
-  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-    <div>
-      <h3 style="margin:0; color:var(--maroon);">Create Team From Registered Players</h3>
-      <p class="section-sub">Select an event first, click Next, then draft strictly from players registered for that event.</p>
-    </div>
-    {% if not create_step %}
-    <a href="/admin?section=events&create_step=1" class="btn btn-gold">+ Create Team</a>
-    {% else %}
-    <a href="/admin?section=events&event_id={{ selected_event.id }}" class="btn btn-ghost btn-sm">Close Create Team</a>
-    {% endif %}
-  </div>
-
-  {% if create_step == '1' %}
-  <form method="get" action="/admin" class="form-grid" style="margin-top:16px; align-items:end;">
-    <input type="hidden" name="section" value="events" />
-    <input type="hidden" name="create_step" value="2" />
-    <div class="form-field">
-      <label for="wizard_event_id">Step 1A: Select Event *</label>
-      <select id="wizard_event_id" name="event_id" class="form-control" required>
-        {% for ev in events %}
-        <option value="{{ ev.id }}" {% if ev.id == selected_event.id %}selected{% endif %}>
-          {{ loop.index }}. {{ ev.name }} ({{ event_reg_counts.get(ev.id, 0) }} Players)
-        </option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="form-field">
-      <label for="wizard_division">Step 1B: Category / Sub-Bracket *</label>
-      <select id="wizard_division" name="division" class="form-control" required>
-        <option value="boys" {% if selected_division == 'boys' %}selected{% endif %}>Boys Division</option>
-        <option value="girls" {% if selected_division == 'girls' %}selected{% endif %}>Girls Division</option>
-        <option value="boys_singles" {% if selected_division == 'boys_singles' %}selected{% endif %}>Boys Singles (Badminton / Carroms)</option>
-        <option value="boys_doubles" {% if selected_division == 'boys_doubles' %}selected{% endif %}>Boys Doubles (Badminton / Carroms)</option>
-        <option value="girls_singles" {% if selected_division == 'girls_singles' %}selected{% endif %}>Girls Singles (Badminton)</option>
-        <option value="girls_doubles" {% if selected_division == 'girls_doubles' %}selected{% endif %}>Girls Doubles (Badminton)</option>
-        <option value="girls_throwball" {% if selected_division == 'girls_throwball' %}selected{% endif %}>Girls Throwball</option>
-        <option value="girls_tenn_sgl" {% if selected_division == 'girls_tenn_sgl' %}selected{% endif %}>Tennikoit Singles (Girls)</option>
-        <option value="girls_tenn_dbl" {% if selected_division == 'girls_tenn_dbl' %}selected{% endif %}>Tennikoit Doubles (Girls)</option>
-      </select>
-    </div>
-    <div>
-      <button type="submit" class="btn btn-gold">Next →</button>
-    </div>
-  </form>
-
-  {% elif create_step == '2' %}
-  <div style="margin-top:16px; padding-top:14px; border-top:1.5px solid var(--taupe);">
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
-      <strong style="color:var(--maroon); font-size:15px;">
-        Step 2: Create {{ selected_event.name }} — {{ division_label(selected_division) }} Team ({{ selected_teams|length }} / 8)
-      </strong>
-      <a href="/admin?section=events&create_step=1&event_id={{ selected_event.id }}&division={{ selected_division }}" class="btn btn-ghost btn-sm">← Change Event / Category</a>
-    </div>
-
-    <form method="post" action="/admin/events/{{ selected_event.id }}/teams/create" class="form-grid">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-      <input type="hidden" name="division" value="{{ selected_division }}" />
-      {% if selected_teams|length >= 8 %}
-      <div class="form-field" style="grid-column:1 / -1;">
-        <div class="alert-banner" style="margin-bottom:8px;">
-          {{ selected_event.name }} ({{ division_label(selected_division) }}) currently has 8 / 8 seeded teams. Select a placeholder team below to replace with this new squad:
-        </div>
-        <label>Replace Existing {{ division_label(selected_division) }} Team Slot *</label>
-        <select name="replace_team_id" class="form-control" required>
-          {% for old_tm in selected_teams|reverse %}
-          <option value="{{ old_tm.id }}">{{ old_tm.name }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      {% endif %}
-      <div class="form-field">
-        <label>Team Name *</label>
-        <input name="name" class="form-control" placeholder="e.g. CSE Titans XI" required />
-      </div>
-      <div class="form-field">
-        <label>Team Details</label>
-        <input name="details" class="form-control" placeholder="Department squad description" />
-      </div>
-      <div class="form-field">
-        <label>Assign Captain (from {{ selected_event.name }} players)</label>
-        <select name="captain_player_id" class="form-control">
-          <option value="">-- Optional: Select Captain --</option>
-          {% for ep in event_players %}
-          <option value="{{ ep.id }}">{{ ep.full_name }} ({{ ep.roll_no }} • {{ ep.player_spec }})</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="form-field">
-        <label>Assign Vice-Captain (from {{ selected_event.name }} players)</label>
-        <select name="vice_captain_player_id" class="form-control">
-          <option value="">-- Optional: Select Vice-Captain --</option>
-          {% for ep in event_players %}
-          <option value="{{ ep.id }}">{{ ep.full_name }} ({{ ep.roll_no }} • {{ ep.player_spec }})</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="form-field">
-        <label>Captain Name Fallback (if no player picked)</label>
-        <input name="captain" class="form-control" placeholder="Optional manual captain label" />
-      </div>
-      <div class="form-field">
-        <label>Vice-Captain Name Fallback (Optional)</label>
-        <input name="vice_captain" class="form-control" placeholder="Optional manual vice-captain label" />
-      </div>
-
-      <div style="grid-column:1 / -1; margin-top:4px;">
-        <label style="display:block; font-size:12px; font-weight:700; color:var(--maroon); margin-bottom:8px;">
-          Registered {{ selected_gender|title }} Players for {{ selected_event.name }} ({{ event_players|length }} found — you can upload Team Logo after creating team):
-        </label>
-        {% if event_players %}
-        <div class="wizard-players-grid">
-          {% for ep in event_players %}
-          <label class="wizard-player-card">
-            <input type="checkbox" name="player_ids" value="{{ ep.id }}" />
-            {% if ep.photo_url %}
-            <img src="{{ ep.photo_url }}" alt="{{ ep.full_name }}" class="player-avatar" loading="lazy" />
-            {% else %}
-            <span class="player-avatar player-avatar-fallback" aria-hidden="true">{{ ep.full_name[:1]|upper }}</span>
-            {% endif %}
-            <div>
-              <strong>{{ ep.full_name }} ({{ ep.roll_no }})</strong>
-              <div style="font-size:12px;">{{ ep.year }} • {{ ep.department }} • <span style="color:var(--maroon); font-weight:600;">{{ ep.player_spec }}</span></div>
-              {% if ep.team %}
-              <div style="font-size:11px; color:var(--terracotta); font-weight:600;">Currently in: {{ ep.team.name }}</div>
-              {% else %}
-              <div style="font-size:11px; color:var(--espresso);">Available</div>
-              {% endif %}
-            </div>
-          </label>
-          {% endfor %}
-        </div>
-        {% else %}
-        <div class="glass-panel-inner" style="padding:12px;">
-          <p style="margin:0; font-size:13px;">No players have registered for {{ selected_event.name }} yet. You can still create the team shell now and assign players later from <strong>Registered Players</strong>.</p>
-        </div>
-        {% endif %}
-      </div>
-
-      <div style="grid-column:1 / -1;">
-        <button type="submit" class="btn btn-gold">Create {{ selected_event.name }} Team</button>
-      </div>
-    </form>
-  </div>
-  {% endif %}
-</div>
-
-<div class="glass-panel" style="padding:16px; margin-bottom:18px; display:flex; flex-direction:column; gap:10px;">
-  <div style="display:flex; gap:8px; flex-wrap:wrap;">
-    {% for ev in events %}
-    <a href="/admin?section=events&event_id={{ ev.id }}" class="btn btn-sm {% if ev.id == selected_event.id %}btn-gold{% else %}btn-ghost{% endif %}">
-      {{ loop.index }}. {{ ev.name }}
-    </a>
-    {% endfor %}
-  </div>
-  {% if allowed_divisions|length > 1 %}
-  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-    <strong style="color:var(--maroon); font-size:13px;">Division:</strong>
-    {% for div in allowed_divisions %}
-    <a href="/admin?section=events&event_id={{ selected_event.id }}&division={{ div }}" class="btn btn-sm {% if selected_division == div %}btn-gold{% else %}btn-ghost{% endif %}">
-      {{ division_label(div) }} Teams
-    </a>
-    {% endfor %}
-  </div>
-  {% endif %}
-</div>
-
-<div class="glass-panel" style="padding:20px; margin-bottom:20px;">
-  <h3 style="margin-top:0; color:var(--maroon);">Edit Event: {{ selected_event.name }}</h3>
-  <form method="post" action="/admin/events/{{ selected_event.id }}/update" class="form-grid">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-    <div class="form-field"><label>Event Name</label><input name="name" value="{{ selected_event.name }}" class="form-control" required /></div>
-    <div class="form-field"><label>Subtitle</label><input name="subtitle" value="{{ selected_event.subtitle }}" class="form-control" /></div>
-    <div class="form-field"><label>Order</label><input name="display_order" type="number" value="{{ selected_event.display_order }}" class="form-control" /></div>
-    <div class="form-field" style="grid-column:1 / -1;"><label>Description</label><textarea name="description" class="form-control" rows="2">{{ selected_event.description }}</textarea></div>
-    <div><button type="submit" class="btn btn-gold">Save Event Details</button></div>
-  </form>
-</div>
-
-<div class="glass-panel glass-table-wrap">
-  <h3 style="margin-top:0; color:var(--maroon);">Teams, Team Logo &amp; Statistics — {{ selected_event.name }} ({{ division_label(selected_division) }} • {{ selected_teams|length }} / 8)</h3>
-  <table class="glass-table">
-    <thead>
-      <tr>
-        <th>Team, Captain &amp; Vice-Captain</th>
-        <th>Team Logo &amp; Squad</th>
-        <th>Played / Won / Lost / Pts</th>
-        <th>Extra Stats JSON</th>
-        <th>Actions</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for t in selected_teams %}
-      <tr>
-        <td>
-          <form id="team-form-{{ t.id }}" method="post" action="/admin/teams/{{ t.id }}/update" enctype="multipart/form-data"></form>
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" form="team-form-{{ t.id }}" />
-          <input name="name" value="{{ t.name }}" class="form-control" style="margin-bottom:6px;" form="team-form-{{ t.id }}" />
-          <input name="captain" value="{{ t.captain }}" class="form-control" style="margin-bottom:6px;" placeholder="Captain" form="team-form-{{ t.id }}" />
-          <input name="vice_captain" value="{{ t.vice_captain }}" class="form-control" placeholder="Vice-Captain" form="team-form-{{ t.id }}" />
-        </td>
-        <td style="min-width:220px;">
-          <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
-            {% if t.logo_url %}
-            <img src="{{ t.logo_url }}" alt="{{ t.name }} logo" class="team-logo-sm" loading="lazy" />
-            <label style="font-size:11px; display:inline-flex; align-items:center; gap:4px; cursor:pointer;">
-              <input type="checkbox" name="remove_logo" value="true" form="team-form-{{ t.id }}" /> Remove Logo
-            </label>
-            {% else %}
-            <span class="pill-badge" style="font-size:11px; padding:2px 8px;">No Logo</span>
-            {% endif %}
-          </div>
-          <input name="logo" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="form-control" style="margin-bottom:6px; padding:5px 8px; font-size:12px;" title="Upload Team Logo" form="team-form-{{ t.id }}" />
-          <input name="details" value="{{ t.details }}" class="form-control" style="margin-bottom:6px;" form="team-form-{{ t.id }}" />
-          {% if t.players %}
-          <div style="display:flex; flex-wrap:wrap; gap:4px;">
-            {% for p in t.players %}
-            <span class="pill-badge" style="font-size:11px; padding:2px 8px;">
-              {{ p.roll_no }}{% if p.team_role == 'captain' %} (C){% elif p.team_role == 'vice_captain' %} (VC){% endif %}
-            </span>
-            {% endfor %}
-          </div>
-          {% else %}
-          <small style="opacity:0.75;">No registered players drafted yet</small>
-          {% endif %}
-        </td>
-        <td style="min-width:190px;">
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
-            <input name="played" type="number" min="0" value="{{ t.stats.played if t.stats else 0 }}" class="form-control" title="Played" form="team-form-{{ t.id }}" />
-            <input name="won" type="number" min="0" value="{{ t.stats.won if t.stats else 0 }}" class="form-control" title="Won" form="team-form-{{ t.id }}" />
-            <input name="lost" type="number" min="0" value="{{ t.stats.lost if t.stats else 0 }}" class="form-control" title="Lost" form="team-form-{{ t.id }}" />
-            <input name="points" type="number" min="0" value="{{ t.stats.points if t.stats else 0 }}" class="form-control" title="Points" form="team-form-{{ t.id }}" />
-          </div>
-        </td>
-        <td>
-          <input name="extra_json" value="{{ t.stats.extra_json if t.stats else '{}' }}" class="form-control" form="team-form-{{ t.id }}" />
-        </td>
-        <td>
-          <div style="display:flex; gap:6px;">
-            <button type="submit" class="btn btn-gold btn-sm" form="team-form-{{ t.id }}">Save</button>
-            <form method="post" action="/admin/teams/{{ t.id }}/delete">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-              <button type="submit" class="btn btn-terracotta btn-sm">Delete</button>
-            </form>
-          </div>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-{% endif %}
-
-<!-- 5. FIXTURES & BRACKET MANAGER -->
-{% if section == 'fixtures' and selected_event %}
-<div class="glass-panel" style="padding:16px; margin-bottom:18px; display:flex; flex-direction:column; gap:10px;">
-  <div style="display:flex; gap:8px; flex-wrap:wrap;">
-    {% for ev in events %}
-    <a href="/admin?section=fixtures&event_id={{ ev.id }}" class="btn btn-sm {% if ev.id == selected_event.id %}btn-gold{% else %}btn-ghost{% endif %}">
-      {{ loop.index }}. {{ ev.name }}
-    </a>
-    {% endfor %}
-  </div>
-  {% if allowed_divisions|length > 1 %}
-  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-    <strong style="color:var(--maroon); font-size:13px;">Division:</strong>
-    {% for div in allowed_divisions %}
-    <a href="/admin?section=fixtures&event_id={{ selected_event.id }}&division={{ div }}" class="btn btn-sm {% if selected_division == div %}btn-gold{% else %}btn-ghost{% endif %}">
-      {{ division_label(div) }} Fixtures
-    </a>
-    {% endfor %}
-  </div>
-  {% endif %}
-</div>
-
-<div class="glass-panel glass-table-wrap">
-  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
-    <h3 style="margin:0; color:var(--maroon);">Bracket Fixtures — {{ selected_event.name }} ({{ division_label(selected_division) }})</h3>
-    <a href="/events/{{ selected_event.slug }}?division={{ selected_division }}" class="btn btn-ghost btn-sm">View Public Bracket ↗</a>
-  </div>
-  <p class="section-sub" style="margin-bottom:14px;">
-    Set Round 1 pairings (R1_1 to R1_4). Selecting a match winner automatically advances them into Semi-finals and Final.
-  </p>
-
-  <table class="glass-table">
-    <thead>
-      <tr>
-        <th>Match Slot</th>
-        <th>Team 1</th>
-        <th>Team 2</th>
-        <th>Score</th>
-        <th>Winner</th>
-        <th>Save</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for slot in ["R1_1", "R1_2", "R1_3", "R1_4", "SF_1", "SF_2", "FINAL"] %}
-        {% set m = by_slot.get(slot) %}
-        <tr>
-          <td>
-            <form id="match-form-{{ slot }}" method="post" action="/admin/events/{{ selected_event.id }}/matches/{{ slot }}/update"></form>
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" form="match-form-{{ slot }}" />
-            <input type="hidden" name="division" value="{{ selected_division }}" form="match-form-{{ slot }}" />
-            <strong>{{ slot }}</strong> <small>({{ m.round_name }})</small>
-          </td>
-          {% if m.round_name == 'round1' %}
-          <td>
-            <select name="team1_id" class="form-control" form="match-form-{{ slot }}">
-              <option value="">-- Select --</option>
-              {% for t in selected_teams %}
-              <option value="{{ t.id }}" {% if m.team1_id == t.id %}selected{% endif %}>{{ t.name }}</option>
-              {% endfor %}
-            </select>
-          </td>
-          <td>
-            <select name="team2_id" class="form-control" form="match-form-{{ slot }}">
-              <option value="">-- Select --</option>
-              {% for t in selected_teams %}
-              <option value="{{ t.id }}" {% if m.team2_id == t.id %}selected{% endif %}>{{ t.name }}</option>
-              {% endfor %}
-            </select>
-          </td>
-          {% else %}
-          <td>
-            {% set t1 = (selected_teams | selectattr('id', 'equalto', m.team1_id) | first) if m.team1_id else none %}
-            {{ t1.name if t1 else "Auto (Winner)" }}
-          </td>
-          <td>
-            {% set t2 = (selected_teams | selectattr('id', 'equalto', m.team2_id) | first) if m.team2_id else none %}
-            {{ t2.name if t2 else "Auto (Winner)" }}
-          </td>
-          {% endif %}
-          <td><input name="score" value="{{ m.score }}" class="form-control" placeholder="e.g. 164/4 vs 151/8" form="match-form-{{ slot }}" /></td>
-          <td>
-            <select name="winner_id" class="form-control" form="match-form-{{ slot }}">
-              <option value="">-- Pending --</option>
-              {% for t in selected_teams %}
-                {% if t.id == m.team1_id or t.id == m.team2_id %}
-                <option value="{{ t.id }}" {% if m.winner_id == t.id %}selected{% endif %}>{{ t.name }}</option>
-                {% endif %}
-              {% endfor %}
-            </select>
-          </td>
-          <td><button type="submit" class="btn btn-gold btn-sm" form="match-form-{{ slot }}">Update</button></td>
-        </tr>
       {% endfor %}
     </tbody>
   </table>

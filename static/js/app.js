@@ -697,4 +697,63 @@ document.addEventListener("DOMContentLoaded", () => {
   } else if (window.location.hash.startsWith("#tab-")) {
     activateCustomTab(window.location.hash.replace("#tab-", ""), true);
   }
+
+  // 9. Admin Usability Helpers: Delete Confirmations, Live Squad Filter & Dynamic Category List
+  document.addEventListener(
+    "submit",
+    (e) => {
+      const form = e.target instanceof HTMLFormElement ? e.target : null;
+      if (!form || !form.hasAttribute("data-confirm")) return;
+      const msg = form.getAttribute("data-confirm") || "Are you sure?";
+      if (!window.confirm(msg)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    },
+    true
+  );
+
+  document.querySelectorAll("[data-filter-input]").forEach((inputEl) => {
+    if (!(inputEl instanceof HTMLInputElement)) return;
+    const gridId = inputEl.getAttribute("data-filter-input") || "";
+    const gridEl = gridId ? document.getElementById(gridId) : null;
+    if (!gridEl) return;
+    inputEl.addEventListener("input", () => {
+      const term = inputEl.value.trim().toLowerCase();
+      gridEl.querySelectorAll("[data-filter-item]").forEach((item) => {
+        if (!(item instanceof HTMLElement)) return;
+        const hay = (item.getAttribute("data-search-text") || "").toLowerCase();
+        item.hidden = Boolean(term && !hay.includes(term));
+      });
+    });
+  });
+
+  const wizardEventSelect = document.querySelector("[data-wizard-event]");
+  const wizardDivisionSelect = document.querySelector("[data-wizard-division]");
+  if (
+    wizardEventSelect instanceof HTMLSelectElement &&
+    wizardDivisionSelect instanceof HTMLSelectElement
+  ) {
+    let divMap = {};
+    try {
+      divMap = JSON.parse(wizardEventSelect.getAttribute("data-event-divisions-json") || "{}");
+    } catch {
+      divMap = {};
+    }
+    const syncWizardDivisions = () => {
+      const opts = divMap[wizardEventSelect.value];
+      if (!Array.isArray(opts) || opts.length === 0) return;
+      const prev = wizardDivisionSelect.value;
+      wizardDivisionSelect.innerHTML = "";
+      opts.forEach(([val, label]) => {
+        const opt = document.createElement("option");
+        opt.value = val;
+        opt.textContent = label;
+        if (val === prev) opt.selected = true;
+        wizardDivisionSelect.appendChild(opt);
+      });
+    };
+    wizardEventSelect.addEventListener("change", syncWizardDivisions);
+    syncWizardDivisions();
+  }
 });
