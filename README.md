@@ -160,7 +160,7 @@ Run the full automated test suite (isolated temporary SQLite DB and temp upload 
 | **PDF** | `GET /events/{slug}/teams/{team_id}/stats.pdf` | Printable ReportLab statistics & squad report |
 | **SSR** | `GET /finance` • `GET /tabs/{slug}` | Finance ledger (respects Admin public/private toggle) and custom announcement tabs |
 | **Portal** | `GET/POST /player/register/{event_slug}` • `/player/login` • `/player/dashboard` | Player enrollment, login, password update, and drafted team roster |
-| **Admin** | `GET/POST /admin/login` • `GET /admin` | Protected organizer dashboard (`?section=tabs|slides|finance|players|events|fixtures`) |
+| **Admin** | `GET/POST /admin/login` • `GET /admin` | Protected organizer dashboard (`?section=` `tabs`, `slides`, `finance`, `players`, `events`, `fixtures`) |
 | **JSON** | `GET /api/tabs` • `/api/slides` • `/api/finance` • `/api/events` | Public JSON endpoints (`finance` enforces privacy setting) |
 | **JSON** | `GET /api/events/{slug}/bracket` • `/api/events/{slug}/teams/{team_id}/stats` | Bracket fixtures/teams and full team stats + ordered player profiles |
 
