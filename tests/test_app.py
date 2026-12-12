@@ -426,7 +426,7 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
             "year": "Diploma 2nd Year",
             "department": "BSC-CARDIOLOGY",
             "phone": "9876522222",
-            "player_spec": "Batting All-Rounder",
+            "player_spec": "All-Rounder",
         },
         files={"photo": ("divya.png", _sample_png(), "image/png")},
     )
@@ -769,8 +769,8 @@ def test_stats_show_team_details_and_every_player_small_profile(client: TestClie
 
     registrations = [
         ("23MLT101", "Vikram Sai", "Right-Hand Batsman", (144, 39, 36)),
-        ("23MLT102", "Suresh Babu", "Left-Arm Fast Bowler", (216, 168, 88)),
-        ("23MLT103", "Kalyan Kumar", "Wicketkeeper Batsman", (82, 45, 37)),
+        ("23MLT102", "Suresh Babu", "Left-Arm Fast/Medium Bowler", (216, 168, 88)),
+        ("23MLT103", "Kalyan Kumar", "Wicket-Keeper Batsman", (82, 45, 37)),
     ]
     photo_urls: list[str] = []
     for idx, (roll_no, full_name, spec, color) in enumerate(registrations, start=1):
@@ -1045,7 +1045,7 @@ def test_simplified_admin_manage_squad_search_and_plain_stats(client: TestClient
         [
             ("boys", "23AHS101", "Karthik Reddy", "Right-Hand Batsman"),
             ("boys", "23AHS102", "Pradeep Varma", "Right-Arm Fast/Medium Bowler"),
-            ("girls", "23MLT299", "Sneha Rao", "Batting All-Rounder"),
+            ("girls", "23MLT299", "Sneha Rao", "All-Rounder"),
         ],
         start=1,
     ):
@@ -1443,6 +1443,14 @@ def test_department_options_validation_and_all_allowed_values(client: TestClient
         assert html.escape(dept) in reg_form.text
     assert "Radiology" not in reg_form.text
     assert "Cardiology / Cathlab" not in reg_form.text
+    assert ">All-Rounder</option>" in reg_form.text
+    assert "Batting All-Rounder" not in reg_form.text
+    assert "Bowling All-Rounder" not in reg_form.text
+    assert "Singles &amp; Doubles All-Rounder" in client.get("/player/register/carroms?gender=boys").text
+    assert "All-Rounder / Balanced Player" in client.get("/player/register/chess?gender=boys").text
+    tt_form = client.get("/player/register/throwball-tennikoit?gender=girls")
+    assert "Tennikoit — Singles &amp; Doubles All-Rounder" in tt_form.text
+    assert "Throwball &amp; Tennikoit — All-Rounder" in tt_form.text
 
     # Removed / unknown departments return 400
     for bad_dept in ("Radiology", "Cardiology / Cathlab", "B.Tech CSE"):
@@ -1634,9 +1642,9 @@ def test_team_create_squad_drawer_redirect_and_players_cvc_filter_preservation(c
     for idx, (roll, name, spec) in enumerate(
         [
             ("23MLT501", "Akhil Rao", "Right-Hand Batsman"),
-            ("23MLT502", "Bhargav Sai", "Left-Arm Fast Bowler"),
+            ("23MLT502", "Bhargav Sai", "Left-Arm Fast/Medium Bowler"),
             ("23MLT503", "Charan Teja", "Wicket-Keeper Batsman"),
-            ("23MLT504", "Deepak Varma", "Batting All-Rounder"),
+            ("23MLT504", "Deepak Varma", "All-Rounder"),
         ],
         start=1,
     ):
@@ -1939,6 +1947,8 @@ def test_multi_event_account_takeover_and_phone_validation(client: TestClient):
 
     for event_slug, bad_spec in (
         ("cricket", "Cyber Security Lead"),
+        ("cricket", "Batting All-Rounder"),
+        ("cricket", "Bowling All-Rounder"),
         ("kabaddi", "Right-Hand Batsman"),
     ):
         bad_spec_resp = _register_player(

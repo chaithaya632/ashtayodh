@@ -884,12 +884,6 @@ def player_register_event_form(
     return templates.TemplateResponse(request, "player_register.html", ctx)
 
 
-_LEGACY_EVENT_SPECS: dict[str, set[str]] = {
-    # shortcut: legacy cricket spec spellings still used by existing tests/test_app.py fixtures; remove once tests align with EVENT_PLAYER_SPECS
-    "cricket": {"Left-Arm Fast Bowler", "Wicketkeeper Batsman"},
-}
-
-
 def _verify_player_password(account: PlayerAccount, raw_password: str) -> bool:
     """Verify a player's submitted password or non-custom normalized phone equivalent."""
     clean_pw = (raw_password or "").strip()
@@ -927,7 +921,7 @@ async def player_register_submit(
 
     allowed_genders = allowed_divisions_for_event(event.slug)
     spec_cfg = get_event_spec_config(event.slug)
-    allowed_specs = set(spec_cfg["primary_options"]) | _LEGACY_EVENT_SPECS.get(event.slug, set())
+    allowed_specs = set(spec_cfg["primary_options"])
 
     clean_roll = normalize_roll_no(roll_no)[:40]
     clean_name = full_name.strip()[:120]
