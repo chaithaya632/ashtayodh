@@ -124,9 +124,17 @@ def test_public_pages_and_8_events(client: TestClient):
 
 
 def test_admin_auth_and_csrf_protection(client: TestClient):
+    assert ADMIN_USERNAME == "Charan"
     unauth = client.get("/admin", follow_redirects=False)
     assert unauth.status_code == 303
     assert unauth.headers["location"] == "/admin/login"
+
+    for bad_user in ("charan", "CHARAN", "admin"):
+        wrong_case = client.post(
+            "/admin/login",
+            data={"username": bad_user, "password": ADMIN_PASSWORD},
+        )
+        assert wrong_case.status_code == 401
 
     bad_login = client.post(
         "/admin/login",
@@ -135,6 +143,7 @@ def test_admin_auth_and_csrf_protection(client: TestClient):
     assert bad_login.status_code == 401
 
     csrf = _login_and_get_csrf(client)
+    assert "Admin (Charan)" in client.get("/admin").text
     bad_csrf = client.post(
         "/admin/tabs/create",
         data={"title": "Sponsors", "csrf_token": "tampered"},
@@ -621,12 +630,15 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
 
 
 def test_circular_catalog_upgrade_from_legacy_seed(client: TestClient):
-    from app.models import Event, Expense, SiteSetting, Slide, Team
+    from app.models import AdminUser, Event, Expense, SiteSetting, Slide, Team
     from app.services import CIRCULAR_CATALOG_VERSION, sync_circular_catalog
 
     # Simulate legacy production DB state prior to circular & delivery cleanup update
     with SessionLocal() as db:
         db.query(SiteSetting).filter(SiteSetting.key == "catalog_version").delete()
+        legacy_adm = db.query(AdminUser).first()
+        if legacy_adm:
+            legacy_adm.username = "admin"
         row = db.get(SiteSetting, "college_name")
         if row:
             row.value = "NRI Institute of Technology"
@@ -660,6 +672,9 @@ def test_circular_catalog_upgrade_from_legacy_seed(client: TestClient):
         seed_initial_data(db)
         sync_circular_catalog(db)
         assert db.get(SiteSetting, "catalog_version").value == CIRCULAR_CATALOG_VERSION
+        upgraded_adm = db.query(AdminUser).filter(AdminUser.username == "Charan").first()
+        assert upgraded_adm is not None
+        assert db.query(AdminUser).filter(AdminUser.username == "admin").first() is None
         assert "Allied Health Care Sciences" in db.get(SiteSetting, "college_name").value
         s1_after = db.query(Slide).filter(Slide.display_order == 1).first()
         assert s1_after is not None

@@ -237,7 +237,11 @@ def get_current_admin(
     if not data:
         return None
     admin = db.get(AdminUser, data["uid"])
-    if not admin or not _matches_session_password(data, admin.password_hash):
+    if (
+        not admin
+        or not _matches_session_password(data, admin.password_hash)
+        or ("username" in data and not hmac.compare_digest(str(data["username"]), admin.username))
+    ):
         return None
     return admin
 

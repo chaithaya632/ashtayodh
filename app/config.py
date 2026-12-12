@@ -62,7 +62,7 @@ _raw_db_url = (
 )
 DATABASE_URL = _normalize_database_url(_raw_db_url)
 
-ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin").strip()
+ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "Charan").strip()
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "Ashtayodh@2026").strip()
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB per image

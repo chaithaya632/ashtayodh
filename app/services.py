@@ -189,7 +189,7 @@ OFFICIAL_BRACKETS: dict[tuple[str, str], tuple[tuple[str, str, str], ...]] = {
     ),
 }
 
-CIRCULAR_CATALOG_VERSION = "clean-eagle-hero-2026-12-12-v9"
+CIRCULAR_CATALOG_VERSION = "admin-charan-2026-12-12-v10"
 
 DEFAULT_TICKER_SETTINGS: dict[str, str] = {
     "ticker_badge_1": "LIVE",
@@ -923,6 +923,22 @@ def sync_circular_catalog(db: Session) -> None:
 
     # Sync player account passwords to normalized phone numbers (preserving custom passwords)
     sync_player_phone_passwords(db)
+
+    # Migrate legacy default 'admin' account ID to configured ADMIN_USERNAME ('Charan')
+    if ADMIN_USERNAME:
+        has_target_admin = db.scalars(
+            select(AdminUser).where(AdminUser.username == ADMIN_USERNAME)
+        ).first()
+        if not has_target_admin:
+            legacy_admin = db.scalars(
+                select(AdminUser).where(AdminUser.username == "admin")
+            ).first()
+            if legacy_admin:
+                legacy_admin.username = ADMIN_USERNAME
+            else:
+                first_admin = db.scalars(select(AdminUser).order_by(AdminUser.id)).first()
+                if first_admin:
+                    first_admin.username = ADMIN_USERNAME
 
     set_setting(db, "catalog_version", CIRCULAR_CATALOG_VERSION)
     db.commit()
