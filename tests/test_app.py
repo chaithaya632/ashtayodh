@@ -63,10 +63,15 @@ def test_public_pages_and_8_events(client: TestClient):
     home = client.get("/")
     assert home.status_code == 200
     assert "ASHTAYODH" in home.text
-    assert 'class="hero-organizer-banner"' in home.text
+    assert 'class="hero-organizer-banner"' not in home.text
+    assert "/static/images/ashtayodh-eagle-crest.webp" in home.text
+    assert 'class="brand-subtitle"' in home.text
     assert "NRI College of Allied Health Care Sciences &amp; Medical Laboratory Sciences" in home.text
     assert "Event Organised by NRI College of Allied Health Care Sciences &amp; Medical Laboratory Sciences" in home.text
-    assert "Intra Mural Tournament, Chinakakani, Guntur Dist. (A.P.)" in home.text
+    assert "Intra Mural Tournament • Chinakakani, Guntur Dist. (A.P.)" in home.text
+    css_res = client.get("/static/css/style.css")
+    assert css_res.status_code == 200
+    assert "ASHTAYODH Fiery Eagle Pointer" in css_res.text
     assert "Cricket" in home.text
     assert "nav-tree-flyout" in home.text
     assert 'data-select-tab="rules-honor"' in home.text
@@ -611,10 +616,10 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
 
 
 def test_circular_catalog_upgrade_from_legacy_seed(client: TestClient):
-    from app.models import Event, SiteSetting, Slide, Team
+    from app.models import Event, Expense, SiteSetting, Slide, Team
     from app.services import CIRCULAR_CATALOG_VERSION, sync_circular_catalog
 
-    # Simulate legacy production DB state prior to circular update
+    # Simulate legacy production DB state prior to circular & delivery cleanup update
     with SessionLocal() as db:
         db.query(SiteSetting).filter(SiteSetting.key == "catalog_version").delete()
         row = db.get(SiteSetting, "college_name")
@@ -622,9 +627,17 @@ def test_circular_catalog_upgrade_from_legacy_seed(client: TestClient):
             row.value = "NRI Institute of Technology"
         s1_legacy = db.query(Slide).filter(Slide.display_order == 1).first()
         if s1_legacy:
-            s1_legacy.caption = (
-                "Event by 2023 AHS & MLS at NRI College of Medical Lab Technology • Chinakakani, Guntur Dist. (A.P.)"
-            )
+            s1_legacy.title = "CHILL BRO"
+            s1_legacy.caption = "JUST CALM"
+            s1_legacy.image_path = "/uploads/temp-chill.jpg"
+        db.add_all(
+            [
+                Expense(title="College Management Festival Grant", entry_type="budget", amount=500000.0, note="Demo", expense_date="2026-12-01"),
+                Expense(title="Alumni Cultural Sponsorship", entry_type="budget", amount=150000.0, note="Demo", expense_date="2026-12-03"),
+                Expense(title="Main Arena Stage, Lighting & Sound", entry_type="expense", amount=145000.0, note="Demo", expense_date="2026-12-05"),
+                Expense(title="Real Event Ground Expense", entry_type="expense", amount=12000.0, note="Legitimate", expense_date="2026-12-10"),
+            ]
+        )
         for legacy_slug, target_slug in [
             ("chaturanga-chess", "chess"),
             ("nritya-classical-dance", "carroms"),
@@ -645,7 +658,14 @@ def test_circular_catalog_upgrade_from_legacy_seed(client: TestClient):
         assert "Allied Health Care Sciences" in db.get(SiteSetting, "college_name").value
         s1_after = db.query(Slide).filter(Slide.display_order == 1).first()
         assert s1_after is not None
+        assert s1_after.title == "ASHTAYODH 2026 — Grand Sports Fest"
+        assert s1_after.image_path == "/static/images/slide-1.jpg"
         assert "NRI College of Allied Health Care Sciences & Medical Laboratory Sciences" in s1_after.caption
+        remaining_titles = {e.title for e in db.query(Expense).all()}
+        assert "College Management Festival Grant" not in remaining_titles
+        assert "Alumni Cultural Sponsorship" not in remaining_titles
+        assert "Main Arena Stage, Lighting & Sound" not in remaining_titles
+        assert "Real Event Ground Expense" in remaining_titles
 
     events = client.get("/api/events").json()
     assert len(events) == 8
@@ -1815,9 +1835,9 @@ def test_team_create_squad_drawer_redirect_and_players_cvc_filter_preservation(c
 
 def test_admin_finance_total_budget_modification_and_consistency(client: TestClient):
     initial = client.get("/api/finance").json()
-    assert initial["total_budget"] == pytest.approx(650000.0)
-    assert initial["total_spent"] == pytest.approx(255500.0)
-    assert initial["balance"] == pytest.approx(394500.0)
+    assert initial["total_budget"] == pytest.approx(0.0)
+    assert initial["total_spent"] == pytest.approx(0.0)
+    assert initial["balance"] == pytest.approx(0.0)
 
     # 1. Auth and CSRF checks
     with TestClient(app) as anon:
@@ -1833,6 +1853,26 @@ def test_admin_finance_total_budget_modification_and_consistency(client: TestCli
         ).status_code
         == 403
     )
+
+    # Seed realistic college budget + expense fixtures via Admin routes before testing budget edits
+    for title, entry_type, amount in [
+        ("College Management Budget", "budget", "500000"),
+        ("Alumni Sponsorship", "budget", "150000"),
+        ("Ground Preparation", "expense", "255500"),
+    ]:
+        r_add = client.post(
+            "/admin/finance/create",
+            data={
+                "title": title,
+                "entry_type": entry_type,
+                "amount": amount,
+                "expense_date": "2026-12-10",
+                "note": "Test ledger entry",
+                "csrf_token": csrf,
+            },
+            follow_redirects=False,
+        )
+        assert r_add.status_code == 303
 
     # 2. Reject negative, NaN, and Inf values with 400 without mutating DB
     for invalid_budget in ("-1", "-0.01", "nan", "inf", "-inf"):

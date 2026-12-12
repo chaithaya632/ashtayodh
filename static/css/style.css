@@ -251,6 +251,16 @@ h1, h2, h3, h4, .serif {
   justify-content: center;
   box-shadow: 0 8px 22px rgba(82, 45, 37, 0.28);
   flex-shrink: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.brand-crest-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 12px;
+  display: block;
 }
 
 .brand-title {
@@ -619,39 +629,6 @@ h1, h2, h3, h4, .serif {
   padding: 20px 24px;
   box-shadow: 0 18px 40px rgba(56, 28, 22, 0.40);
 }
-.hero-organizer-banner {
-  position: absolute;
-  top: 16px;
-  left: 22px;
-  right: 22px;
-  max-width: fit-content;
-  z-index: 11;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 9px 16px;
-  border-radius: 12px;
-  border: 1.5px solid var(--gold);
-  background: rgba(255, 251, 239, 0.90);
-  backdrop-filter: blur(16px) saturate(160%);
-  -webkit-backdrop-filter: blur(16px) saturate(160%);
-  box-shadow: 0 10px 26px rgba(56, 28, 22, 0.28);
-  pointer-events: none;
-}
-.hero-organizer-banner strong {
-  font-family: "Cinzel", Georgia, serif;
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  color: var(--maroon);
-  text-transform: uppercase;
-  line-height: 1.25;
-}
-.hero-organizer-banner span {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--espresso);
-}
 
 .hero-slide-kicker {
   display: inline-block;
@@ -746,14 +723,6 @@ h1, h2, h3, h4, .serif {
   .slider-arrow { width: 32px; height: 32px; font-size: 14px; }
   .slider-arrow.prev { left: 8px; }
   .slider-arrow.next { right: 8px; }
-  .hero-organizer-banner {
-    top: 8px;
-    left: 10px;
-    right: 10px;
-    padding: 6px 10px;
-  }
-  .hero-organizer-banner strong { font-size: 10px; }
-  .hero-organizer-banner span { font-size: 10px; }
   .hero-slide-overlay { padding: 14px 46px; }
   .hero-slide-copy { padding: 12px 14px; }
   .hero-slide-copy h2 { font-size: 18px; }
@@ -2148,11 +2117,11 @@ h1, h2, h3, h4, .serif {
 }
 
 /* ==========================================================================
-   Sleek Museum-Grade Steel & Gold Sword Pointer + Ember Click Effects
+   Official ASHTAYODH Fiery Eagle Pointer + Ember Click Effects
    ========================================================================== */
 html,
 body {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='b1' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23FFFFFF'/%3E%3Cstop offset='100%25' stop-color='%23EFE7DB'/%3E%3C/linearGradient%3E%3ClinearGradient id='b2' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23D5C9BC'/%3E%3Cstop offset='100%25' stop-color='%23927F70'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg opacity='0.26' transform='translate(1.1,1.3)' fill='%23281818'%3E%3Cpolygon points='2,2 6.5,3.5 18.2,15.2 15.2,18.2 3.5,6.5'/%3E%3Cpath d='M12.2 21.8 Q16.8 17.8 21.8 12.2 L22.9 13.3 Q17.6 19 13.3 22.9 Z'/%3E%3Cpolygon points='17.8,19.2 19.2,17.8 26.8,25.2 25.2,26.8'/%3E%3C/g%3E%3Cpolygon points='2,2 6.5,3.5 18.2,15.2 16.5,16.5' fill='url(%23b1)'/%3E%3Cpolygon points='2,2 3.5,6.5 15.2,18.2 16.5,16.5' fill='url(%23b2)'/%3E%3Cpath d='M2 2 L6.5 3.5 L18.2 15.2 L15.2 18.2 L3.5 6.5 Z' fill='none' stroke='%23281818' stroke-width='0.75' stroke-linejoin='round'/%3E%3Cline x1='3' y1='3' x2='16.3' y2='16.3' stroke='%23FFFFFF' stroke-width='0.65' stroke-opacity='0.95'/%3E%3Cpath d='M12.2 21.8 Q16.8 17.8 21.8 12.2 L22.9 13.3 Q17.6 19 13.3 22.9 Z' fill='%23E8B968' stroke='%23281818' stroke-width='0.75' stroke-linejoin='round'/%3E%3Cpolygon points='17.8,19.2 19.2,17.8 24.4,23 23,24.4' fill='%23581818' stroke='%23281818' stroke-width='0.7'/%3E%3Cline x1='19.8' y1='21.2' x2='21.2' y2='19.8' stroke='%23E8B968' stroke-width='0.8'/%3E%3Cpolygon points='24.6,23 26.8,25.2 25.2,26.8 23,24.6' fill='%23E8B968' stroke='%23281818' stroke-width='0.75' stroke-linejoin='round'/%3E%3C/svg%3E") 2 2, auto;
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cg opacity='0.3' transform='translate(1.2,1.4)' fill='%23281818'%3E%3Cpath d='M3 3 L9.5 4 L13 4.5 L27 5 L23 9.5 L28 13 L21.5 14 L25.5 18 L18 17.5 L20.5 25.5 L15.5 28.5 L14.5 24 L11.5 27 L9 19.5 L7.5 12 L4.5 8 L5.5 5.5 Z'/%3E%3C/g%3E%3Cpath d='M8.5 4.2 C10.5 3.6 12.2 4.2 13.5 5.2 L27 5 L22.5 9.2 L28 12.8 L21.2 13.6 L25.2 17.8 L17.6 17.4 L20.2 25 L15.4 28 L14.2 23.6 L11.2 26.8 L9.2 19 L7.6 11.8 L7.5 8.2 Z' fill='%23281818' stroke='%23FEBB60' stroke-width='0.95' stroke-linejoin='round'/%3E%3Cpath d='M13.5 6.8 L24 6.6 L20.2 9.4 M13.8 10.2 L24.5 12.6 L19.2 13.4 M14 13.6 L22 17 L16.2 16.8' fill='none' stroke='%23DE4933' stroke-width='1.05' stroke-linecap='round'/%3E%3Cpath d='M3 3 C5.4 2.7 7.8 3.4 9 4.8 L7.6 8.2 L5.4 7.3 L5.8 5.4 L3.6 7 Z' fill='%23FEBB60' stroke='%23581818' stroke-width='0.8' stroke-linejoin='round'/%3E%3Ccircle cx='9.5' cy='6.1' r='1.1' fill='%23DE4933'/%3E%3Ccircle cx='9.3' cy='5.9' r='0.45' fill='%23FFFBF4'/%3E%3C/svg%3E") 3 3, auto;
 }
 
 a,
@@ -2181,7 +2150,7 @@ label[for],
 .slider-arrow,
 .slider-dot,
 .nav-mobile-toggle {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='h1' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23FFFFFF'/%3E%3Cstop offset='100%25' stop-color='%23FFF0D1'/%3E%3C/linearGradient%3E%3ClinearGradient id='h2' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23E9D8BC'/%3E%3Cstop offset='100%25' stop-color='%23B48D52'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg opacity='0.32' transform='translate(1.1,1.3)' fill='%23581818'%3E%3Cpolygon points='2,2 6.5,3.5 18.2,15.2 15.2,18.2 3.5,6.5'/%3E%3Cpath d='M12.2 21.8 Q16.8 17.8 21.8 12.2 L22.9 13.3 Q17.6 19 13.3 22.9 Z'/%3E%3Cpolygon points='17.8,19.2 19.2,17.8 26.8,25.2 25.2,26.8'/%3E%3C/g%3E%3Cpolygon points='2,2 6.5,3.5 18.2,15.2 16.5,16.5' fill='url(%23h1)'/%3E%3Cpolygon points='2,2 3.5,6.5 15.2,18.2 16.5,16.5' fill='url(%23h2)'/%3E%3Cpath d='M2 2 L6.5 3.5 L18.2 15.2 L15.2 18.2 L3.5 6.5 Z' fill='none' stroke='%23581818' stroke-width='0.8' stroke-linejoin='round'/%3E%3Cline x1='3' y1='3' x2='16.3' y2='16.3' stroke='%23FFFFFF' stroke-width='0.75'/%3E%3Cpath d='M12.2 21.8 Q16.8 17.8 21.8 12.2 L22.9 13.3 Q17.6 19 13.3 22.9 Z' fill='%23FEBB60' stroke='%23581818' stroke-width='0.75' stroke-linejoin='round'/%3E%3Ccircle cx='17.5' cy='17.5' r='1.35' fill='%23DE4933' stroke='%23281818' stroke-width='0.65'/%3E%3Cpolygon points='17.8,19.2 19.2,17.8 24.4,23 23,24.4' fill='%23902724' stroke='%23281818' stroke-width='0.7'/%3E%3Cpolygon points='24.6,23 26.8,25.2 25.2,26.8 23,24.6' fill='%23DE4933' stroke='%23FEBB60' stroke-width='0.8' stroke-linejoin='round'/%3E%3C/svg%3E") 2 2, pointer;
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cg opacity='0.34' transform='translate(1.2,1.4)' fill='%23281818'%3E%3Cpath d='M3 3 L9.5 4 L13 4.5 L27 5 L23 9.5 L28 13 L21.5 14 L25.5 18 L18 17.5 L20.5 25.5 L15.5 28.5 L14.5 24 L11.5 27 L9 19.5 L7.5 12 L4.5 8 L5.5 5.5 Z'/%3E%3C/g%3E%3Cpath d='M8.5 4.2 C10.5 3.6 12.2 4.2 13.5 5.2 L27 5 L22.5 9.2 L28 12.8 L21.2 13.6 L25.2 17.8 L17.6 17.4 L20.2 25 L15.4 28 L14.2 23.6 L11.2 26.8 L9.2 19 L7.6 11.8 L7.5 8.2 Z' fill='%23902724' stroke='%23FEBB60' stroke-width='1.1' stroke-linejoin='round'/%3E%3Cpath d='M13.5 6.8 L24 6.6 L20.2 9.4 M13.8 10.2 L24.5 12.6 L19.2 13.4 M14 13.6 L22 17 L16.2 16.8' fill='none' stroke='%23FEBB60' stroke-width='1.1' stroke-linecap='round'/%3E%3Cpath d='M3 3 C5.4 2.7 7.8 3.4 9 4.8 L7.6 8.2 L5.4 7.3 L5.8 5.4 L3.6 7 Z' fill='%23FEBB60' stroke='%23281818' stroke-width='0.8' stroke-linejoin='round'/%3E%3Ccircle cx='9.5' cy='6.1' r='1.2' fill='%23DE4933' stroke='%23FEBB60' stroke-width='0.4'/%3E%3Ccircle cx='9.3' cy='5.9' r='0.45' fill='%23FFFFFF'/%3E%3C/svg%3E") 3 3, pointer;
 }
 
 input[type="text"],

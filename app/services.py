@@ -1,7 +1,7 @@
 import json
 import math
 import re
-from sqlalchemy import inspect, select, text
+from sqlalchemy import delete, inspect, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, selectinload
 
@@ -189,7 +189,7 @@ OFFICIAL_BRACKETS: dict[tuple[str, str], tuple[tuple[str, str, str], ...]] = {
     ),
 }
 
-CIRCULAR_CATALOG_VERSION = "hero-organizer-2026-12-12-v7"
+CIRCULAR_CATALOG_VERSION = "delivery-ready-2026-12-12-v8"
 
 DEFAULT_TICKER_SETTINGS: dict[str, str] = {
     "ticker_badge_1": "LIVE",
@@ -889,17 +889,34 @@ def sync_circular_catalog(db: Session) -> None:
         for div in allowed_bracket_divisions_for_event(slug):
             _apply_official_bracket_migration(db, ev, div)
 
-    # Update untouched Slide 1 caption to current organizer & Intra Mural Tournament credit
+    # Reset legacy or temporary Slide 1 content to official ASHTAYODH 2026 Eagle banner
     s1 = db.scalars(select(Slide).where(Slide.display_order == 1)).first()
-    if s1 and s1.caption in (
-        "Eight Arenas of Valor, Culture & Heritage at NRI College",
-        "NRI College of Medical Lab Technology & Allied Healthcare (Boys & Girls)",
-        "Event by 2023 AHS & MLS at NRI College of Medical Lab Technology • Chinakakani, Guntur Dist. (A.P.)",
+    if s1 and (
+        s1.title in ("CHILL BRO", "ASHTAYODH 2026 — Intra Mural Tournament")
+        or s1.caption
+        in (
+            "JUST CALM",
+            "Eight Arenas of Valor, Culture & Heritage at NRI College",
+            "NRI College of Medical Lab Technology & Allied Healthcare (Boys & Girls)",
+            "Event by 2023 AHS & MLS at NRI College of Medical Lab Technology • Chinakakani, Guntur Dist. (A.P.)",
+        )
     ):
+        s1.title = "ASHTAYODH 2026 — Grand Sports Fest"
         s1.caption = (
             "Event Organised by NRI College of Allied Health Care Sciences & Medical Laboratory Sciences • "
             "Intra Mural Tournament, Chinakakani, Guntur Dist. (A.P.)"
         )
+        s1.image_path = "/static/images/slide-1.jpg"
+
+    # Remove seeded placeholder demo expenses from older versions while keeping real admin entries intact
+    demo_expense_titles = (
+        "College Management Festival Grant",
+        "Alumni Cultural Sponsorship",
+        "Main Arena Stage, Lighting & Sound",
+        "Cricket Ground Turf & Match Kits",
+        "Trophies, Medals & Certificates",
+    )
+    db.execute(delete(Expense).where(Expense.title.in_(demo_expense_titles)))
 
     # Ensure default marquee ticker settings exist without overwriting Admin edits
     for key, default_val in DEFAULT_TICKER_SETTINGS.items():
@@ -979,7 +996,7 @@ def seed_initial_data(db: Session) -> None:
 
     if not db.scalars(select(Slide)).first():
         seed_slides = [
-            ("ASHTAYODH 2026 — Intra Mural Tournament", "Event Organised by NRI College of Allied Health Care Sciences & Medical Laboratory Sciences • Intra Mural Tournament, Chinakakani, Guntur Dist. (A.P.)", "/static/images/slide-1.jpg"),
+            ("ASHTAYODH 2026 — Grand Sports Fest", "Event Organised by NRI College of Allied Health Care Sciences & Medical Laboratory Sciences • Intra Mural Tournament, Chinakakani, Guntur Dist. (A.P.)", "/static/images/slide-1.jpg"),
             ("Cricket & Kabaddi Championship", "Eleveners Cricket & Seveners Kabaddi Boys & Girls Arenas", "/static/images/slide-2.jpg"),
             ("Girls Throwball & Tennikoit", "Dedicated Girls Arenas: Throwball Seveners & Tennikoit Singles/Doubles", "/static/images/slide-3.jpg"),
             ("Chess, Carroms & Badminton", "Singles & Doubles Tactical & Indoor Championship Arenas", "/static/images/slide-4.jpg"),
@@ -995,16 +1012,7 @@ def seed_initial_data(db: Session) -> None:
             for row in db.scalars(select(Slide).where(Slide.image_path == old_svg)).all():
                 row.image_path = f"/static/images/slide-{idx}.jpg"
 
-    if not db.scalars(select(Expense)).first():
-        db.add_all(
-            [
-                Expense(title="College Management Festival Grant", entry_type="budget", amount=500000.0, note="Main sanctioned budget for ASHTAYODH", expense_date="2026-12-01"),
-                Expense(title="Alumni Cultural Sponsorship", entry_type="budget", amount=150000.0, note="Contribution towards stage & awards", expense_date="2026-12-03"),
-                Expense(title="Main Arena Stage, Lighting & Sound", entry_type="expense", amount=145000.0, note="Cultural epic backdrop & audio rig", expense_date="2026-12-05"),
-                Expense(title="Cricket Ground Turf & Match Kits", entry_type="expense", amount=62000.0, note="Balls, stumps, scoreboard & refreshments", expense_date="2026-12-06"),
-                Expense(title="Trophies, Medals & Certificates", entry_type="expense", amount=48500.0, note="Gold-finish shields for 8 events", expense_date="2026-12-07"),
-            ]
-        )
+    # No seeded demo expenses: production launches with a clean Rs 0.00 ledger ready for college records.
 
     if not db.scalars(select(Event)).first():
         for order, (name, slug, subtitle, desc) in enumerate(DEFAULT_EVENTS, start=1):

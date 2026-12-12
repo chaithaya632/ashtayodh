@@ -21,9 +21,9 @@
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 L28 8 V18 C28 25 22 29 16 31 C10 29 4 25 4 18 V8 Z' fill='%23902724' stroke='%23FEBB60' stroke-width='2'/%3E%3Cpath d='M10 22 L16 9 L22 22 H18.5 L16 16 L13.5 22 Z' fill='%23FEBB60'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23281818'/%3E%3Cpath d='M16 3 C18 3 19.5 4.2 19.5 6 L28 4.5 L25 9 L29 12.5 L23 14.5 L27 18 L19.5 18 L21 25 L16 29 L11 25 L12.5 18 L5 18 L9 14.5 L3 12.5 L7 9 L4 4.5 L12.5 6 C12.5 4.2 14 3 16 3 Z' fill='%23902724' stroke='%23FEBB60' stroke-width='1.2' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='8.5' r='2.2' fill='%23FEBB60'/%3E%3Cpath d='M16 9 L14.8 11.8 L16 11 L17.2 11.8 Z' fill='%23DE4933'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="/static/css/style.css?v=29" />
+    <link rel="stylesheet" href="/static/css/style.css?v=30" />
   </head>
   <body class="{% if show_bg_video %}auth-video-page{% endif %}">
     {% if show_bg_video %}
@@ -49,15 +49,16 @@
         <div class="container">
           <div class="header-brand-row">
             <a href="/" class="brand-lockup" aria-label="{{ festival_title }} Home">
-              <div class="brand-crest" aria-hidden="true">
-                <svg viewBox="0 0 40 40" width="32" height="32">
-                  <path d="M20 3 L34 10 V22 C34 30 27 35 20 38 C13 35 6 30 6 22 V10 Z" fill="#902724" stroke="#FEBB60" stroke-width="2"/>
-                  <path d="M12 27 L20 11 L28 27 H23.5 L20 19 L16.5 27 Z" fill="#FEBB60"/>
-                </svg>
+              <div class="brand-crest">
+                <img
+                  src="/static/images/ashtayodh-eagle-crest.webp?v=1"
+                  alt="ASHTAYODH Eagle Symbol"
+                  class="brand-crest-img"
+                />
               </div>
               <div>
                 <h1 class="brand-title">{{ festival_title }}</h1>
-                <p class="brand-subtitle">Event by 2023 AHS &amp; MLS at {{ college_name }} • {{ festival_subtitle }}</p>
+                <p class="brand-subtitle">Event Organised by {{ college_name }} • {{ festival_subtitle }}</p>
               </div>
             </a>
 
@@ -283,7 +284,7 @@
           <div>
             <h3 class="footer-heading">{{ festival_title }} — {{ college_name }}</h3>
             <p style="margin:0; font-size:13px; max-width:460px;">
-              Event by 2023 AHS &amp; MLS — Official Intra Mural Events, Knockout Fixtures, Team Statistics &amp; Transparent Finance Portal.
+              Event Organised by {{ college_name }} — Official Intra Mural Events, Knockout Fixtures, Team Statistics &amp; Transparent Finance Portal.
             </p>
           </div>
           <div>
