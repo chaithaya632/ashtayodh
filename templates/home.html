@@ -6,6 +6,10 @@
 
 <!-- 1. Museum Exhibition Auto-Sliding Hero Showcase (Borderless) -->
 <section id="heroSlider" class="slider-shell" aria-label="Festival Highlights Slider">
+  <div class="hero-organizer-banner">
+    <strong>Event Organised by {{ college_name }}</strong>
+    <span>{{ festival_subtitle }}</span>
+  </div>
   <div class="slider-track">
     {% for slide in slides %}
     <div class="hero-slide {% if loop.first %}is-active{% endif %}">

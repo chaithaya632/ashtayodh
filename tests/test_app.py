@@ -63,6 +63,7 @@ def test_public_pages_and_8_events(client: TestClient):
     home = client.get("/")
     assert home.status_code == 200
     assert "ASHTAYODH" in home.text
+    assert 'class="hero-organizer-banner"' in home.text
     assert "NRI College of Allied Health Care Sciences &amp; Medical Laboratory Sciences" in home.text
     assert "Event Organised by NRI College of Allied Health Care Sciences &amp; Medical Laboratory Sciences" in home.text
     assert "Intra Mural Tournament, Chinakakani, Guntur Dist. (A.P.)" in home.text
