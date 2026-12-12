@@ -2739,3 +2739,250 @@ def test_admin_hardening_finance_teams_players_and_ai_mode(client: TestClient):
         assert "Invalid AI enhance mode" in ai_bad.json()["detail"]
 
 
+def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client: TestClient):
+    from app.models import PlayerAccount, PlayerRegistration
+    from app.services import MAX_EVENTS_PER_PLAYER
+
+    assert MAX_EVENTS_PER_PLAYER == 3
+
+    # 1. Step 1 shows multi-event checkboxes and guards invalid/over-limit query combinations
+    step1 = client.get("/player/register")
+    assert step1.status_code == 200
+    assert 'id="multiEventSelectForm"' in step1.text
+    assert 'data-multi-event-check' in step1.text
+
+    empty_multi = client.get("/player/register/multi", follow_redirects=False)
+    assert empty_multi.status_code == 303
+    assert empty_multi.headers["location"] == "/player/register"
+
+    mixed_gender_multi = client.get("/player/register/multi?events=volleyball&events=throwball-tennikoit")
+    assert mixed_gender_multi.status_code == 200
+    assert "Boys-only and Girls-only" in mixed_gender_multi.text
+
+    over4_multi = client.get(
+        "/player/register/multi?events=cricket&events=kabaddi&events=volleyball&events=badminton"
+    )
+    assert over4_multi.status_code == 200
+    assert "Maximum 3 events allowed per student." in over4_multi.text
+
+    # 2. Student registers for 2 events (Cricket + Kabaddi) together in a single POST with ONE photo
+    multi_form = client.get("/player/register/multi?gender=boys&events=cricket&events=kabaddi")
+    assert multi_form.status_code == 200
+    assert 'action="/player/register/multi"' in multi_form.text
+    assert 'name="spec_cricket"' in multi_form.text
+    assert 'name="spec_kabaddi"' in multi_form.text
+
+    # Reject missing spec on one of the selected events
+    bad_spec_multi = client.post(
+        "/player/register/multi",
+        data={
+            "event_slugs": ["cricket", "kabaddi"],
+            "gender": "boys",
+            "roll_no": "23MLT801",
+            "full_name": "Kiran Chowdary",
+            "year": "B.Sc. 2nd Year",
+            "department": "BSC-ANAESTHESIA",
+            "phone": "9876508001",
+            "spec_cricket": "All-Rounder",
+            "spec_kabaddi": "",
+        },
+        files={"photo": ("kiran.png", _sample_png_bytes(), "image/png")},
+    )
+    assert bad_spec_multi.status_code == 400
+    assert "Event Specification for Kabaddi" in bad_spec_multi.text
+
+    ok_multi = client.post(
+        "/player/register/multi",
+        data={
+            "event_slugs": ["cricket", "kabaddi"],
+            "gender": "boys",
+            "roll_no": "23mlt801",
+            "full_name": "Kiran Chowdary",
+            "year": "B.Sc. 2nd Year",
+            "department": "BSC-ANAESTHESIA",
+            "phone": "9876508001",
+            "spec_cricket": "All-Rounder",
+            "sec_cricket": "Middle Order",
+            "spec_kabaddi": "Raider (Right/Left)",
+            "sec_kabaddi": "Bonus Specialist",
+        },
+        files={"photo": ("kiran.png", _sample_png_bytes(), "image/png")},
+    )
+    assert ok_multi.status_code == 201
+    assert "2 Events — You Are REGISTERED!" in ok_multi.text
+    assert "All Registered Events Linked to Your Single Login (2 / 3)" in ok_multi.text
+    assert "Register Another Event (2/3)" in ok_multi.text
+
+    with SessionLocal() as db:
+        acc = db.query(PlayerAccount).filter_by(roll_no="23MLT801").one()
+        regs = db.query(PlayerRegistration).filter_by(account_id=acc.id).order_by(PlayerRegistration.id.asc()).all()
+        assert len(regs) == 2
+        assert {r.event.slug for r in regs} == {"cricket", "kabaddi"}
+        shared_photo_url = regs[0].photo_url
+        assert shared_photo_url.startswith("/uploads/players/")
+        assert regs[1].photo_url == shared_photo_url
+        shared_photo_file = storage_mod.UPLOAD_DIR / shared_photo_url.removeprefix("/uploads/")
+        assert shared_photo_file.is_file()
+
+    # Multi-event anti-takeover: unauthenticated attacker with wrong phone gets 403
+    with TestClient(app) as attacker:
+        att_resp = attacker.post(
+            "/player/register/multi",
+            data={
+                "event_slugs": ["volleyball"],
+                "gender": "boys",
+                "roll_no": "23MLT801",
+                "full_name": "Hijack Name",
+                "year": "B.Sc. 2nd Year",
+                "department": "BSC-ANAESTHESIA",
+                "phone": "9998887776",
+                "spec_volleyball": "Libero",
+            },
+            files={"photo": ("att.png", _sample_png_bytes(), "image/png")},
+        )
+        assert att_resp.status_code == 403
+
+    # 3. Single login opens ONE unified Player Dashboard showing BOTH events
+    with TestClient(app) as p_client:
+        login_resp = p_client.post(
+            "/player/login",
+            data={"roll_no": "23MLT801", "password": "9876508001"},
+            follow_redirects=False,
+        )
+        assert login_resp.status_code == 303
+        assert login_resp.headers["location"] == "/player/dashboard"
+
+        dash = p_client.get("/player/dashboard")
+        assert dash.status_code == 200
+        assert "Unified Player Account" in dash.text
+        assert "All 2 of 3 allowed events appear here under one Roll Number" in dash.text
+        assert "My Event Registrations &amp; Squads (2)" in dash.text
+        assert "+ Register Another Event (2/3)" in dash.text
+        assert "Cricket (Boys)" in dash.text
+        assert "Kabaddi (Boys)" in dash.text
+        assert "All-Rounder" in dash.text
+        assert "Raider (Right/Left)" in dash.text
+        assert 'href="/events/cricket"' in dash.text
+        assert 'href="/events/kabaddi"' in dash.text
+
+        # 4. Logged-in user opens Step 1 -> recognized header, 2/3 badge, Already Registered badges
+        reg_step1_authed = p_client.get("/player/register")
+        assert reg_step1_authed.status_code == 200
+        assert "Signed in as <strong>Kiran Chowdary</strong>" in reg_step1_authed.text
+        assert "<strong>2 / 3</strong> Events Registered" in reg_step1_authed.text
+        assert reg_step1_authed.text.count("Already Registered ✓") == 2
+
+        # Logged-in Step 2 for 3rd event pre-fills profile + reuses saved photo without re-uploading!
+        reg_ath_form = p_client.get("/player/register/athletics")
+        assert reg_ath_form.status_code == 200
+        assert 'value="23MLT801"' in reg_ath_form.text
+        assert 'value="9876508001"' in reg_ath_form.text
+        assert "Saved profile photo active" in reg_ath_form.text
+        assert 'required' not in reg_ath_form.text.split('id="photo"')[1].split('>')[0]
+
+        ok_3rd = p_client.post(
+            "/player/register/athletics",
+            data={
+                "gender": "boys",
+                "roll_no": "23MLT801",
+                "full_name": "Kiran Chowdary",
+                "year": "B.Sc. 2nd Year",
+                "department": "BSC-ANAESTHESIA",
+                "phone": "9876508001",
+                "player_spec": "100m Run",
+            },
+        )
+        assert ok_3rd.status_code == 201
+        assert "All Registered Events Linked to Your Single Login (3 / 3)" in ok_3rd.text
+        assert "Open My Dashboard (All 3 Events)" in ok_3rd.text
+
+        # Unified dashboard now shows all 3 events + Max 3/3 badge
+        dash3 = p_client.get("/player/dashboard")
+        assert dash3.status_code == 200
+        assert "My Event Registrations &amp; Squads (3)" in dash3.text
+        assert "Max 3/3 Events Registered" in dash3.text
+        assert "Athletics (Boys)" in dash3.text
+        assert "100m Run" in dash3.text
+
+        # 5. Attempting a 4th event while logged in returns 400 max limit
+        blocked_4th = p_client.post(
+            "/player/register/chess",
+            data={
+                "gender": "boys",
+                "roll_no": "23MLT801",
+                "full_name": "Kiran Chowdary",
+                "year": "B.Sc. 2nd Year",
+                "department": "BSC-ANAESTHESIA",
+                "phone": "9876508001",
+                "player_spec": "Rapid & Blitz Specialist",
+            },
+        )
+        assert blocked_4th.status_code == 400
+        assert "Maximum 3 events allowed per student." in blocked_4th.text
+
+    # Unauthenticated 4th-event attempt with matching phone also blocked at 400
+    blocked_4th_multi = client.post(
+        "/player/register/multi",
+        data={
+            "event_slugs": ["chess"],
+            "gender": "boys",
+            "roll_no": "23MLT801",
+            "full_name": "Kiran Chowdary",
+            "year": "B.Sc. 2nd Year",
+            "department": "BSC-ANAESTHESIA",
+            "phone": "9876508001",
+            "spec_chess": "Rapid & Blitz Specialist",
+        },
+    )
+    assert blocked_4th_multi.status_code == 400
+    assert "Maximum 3 events allowed per student." in blocked_4th_multi.text
+
+    # 6. Admin 1. Players displays '3 Events • 1 Login' and shared photo survives partial deletion!
+    csrf = _login_and_get_csrf(client)
+    adm_players = client.get("/admin?section=players&q=23MLT801")
+    assert adm_players.status_code == 200
+    assert "3 Events • 1 Login" in adm_players.text
+
+    with SessionLocal() as db:
+        kiran_regs = (
+            db.query(PlayerRegistration)
+            .filter_by(roll_no="23MLT801")
+            .order_by(PlayerRegistration.id.asc())
+            .all()
+        )
+        assert [r.photo_url for r in kiran_regs] == [shared_photo_url] * 3
+        kiran_reg_ids = [r.id for r in kiran_regs]
+
+    # Deleting 1st registration leaves shared photo file intact for remaining 2 events
+    assert (
+        client.post(
+            f"/admin/players/{kiran_reg_ids[0]}/delete",
+            data={"csrf_token": csrf},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    assert shared_photo_file.is_file()
+
+    # Deleting remaining registrations cleans up the shared photo file only once unreferenced
+    assert (
+        client.post(
+            f"/admin/players/{kiran_reg_ids[1]}/delete",
+            data={"csrf_token": csrf},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    assert shared_photo_file.is_file()
+    assert (
+        client.post(
+            f"/admin/players/{kiran_reg_ids[2]}/delete",
+            data={"csrf_token": csrf},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    assert not shared_photo_file.exists()
+
+
+

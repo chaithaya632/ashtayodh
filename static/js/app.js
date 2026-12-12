@@ -869,4 +869,176 @@ document.addEventListener("DOMContentLoaded", () => {
 
     syncSquadRoleUI();
   }
+
+  // 11. Step 1 Multi-Event Selector & Step 2 Gender Radio Pill Sync
+  const genderRadios = Array.from(
+    document.querySelectorAll('.gender-choice-pill input[type="radio"][name="gender"]')
+  ).filter((el) => el instanceof HTMLInputElement);
+  if (genderRadios.length > 0) {
+    const syncGenderPills = () => {
+      genderRadios.forEach((radio) => {
+        const pill = radio.closest(".gender-choice-pill");
+        if (pill instanceof HTMLElement) {
+          pill.classList.toggle("is-active", radio.checked);
+        }
+      });
+    };
+    genderRadios.forEach((radio) => radio.addEventListener("change", syncGenderPills));
+    syncGenderPills();
+  }
+
+  const multiSelectForm = document.getElementById("multiEventSelectForm");
+  if (multiSelectForm instanceof HTMLFormElement) {
+    const checkboxes = Array.from(
+      multiSelectForm.querySelectorAll('input[type="checkbox"][data-multi-event-check]')
+    ).filter((el) => el instanceof HTMLInputElement);
+    const counterEl = document.getElementById("multiEventCounter");
+    const hintEl = document.getElementById("multiEventHint");
+    const continueBtn = document.getElementById("multiEventContinueBtn");
+
+    const parsedMaxNew = Number.parseInt(multiSelectForm.getAttribute("data-max-new") || "3", 10);
+    const parsedMaxTotal = Number.parseInt(multiSelectForm.getAttribute("data-max-total") || "3", 10);
+    const maxNew = Number.isNaN(parsedMaxNew) ? 3 : Math.max(0, parsedMaxNew);
+    const maxTotal = Number.isNaN(parsedMaxTotal) ? 3 : Math.max(1, parsedMaxTotal);
+    const lockedGender = (multiSelectForm.getAttribute("data-locked-gender") || "").trim().toLowerCase();
+    const genderHidden = multiSelectForm.querySelector('input[type="hidden"][name="gender"]');
+    const activeFilterGender = genderHidden instanceof HTMLInputElement ? genderHidden.value.trim().toLowerCase() : "";
+
+    const getAllowedGenders = (cb) =>
+      (cb.getAttribute("data-ev-genders") || "boys,girls")
+        .split(",")
+        .map((g) => g.trim().toLowerCase())
+        .filter(Boolean);
+
+    const computeCompatibleGenders = (checkedBoxes) => {
+      const baseGender =
+        lockedGender === "boys" || lockedGender === "girls"
+          ? [lockedGender]
+          : activeFilterGender === "boys" || activeFilterGender === "girls"
+            ? [activeFilterGender]
+            : ["boys", "girls"];
+      const allowed = new Set(baseGender);
+      checkedBoxes.forEach((cb) => {
+        const gs = new Set(getAllowedGenders(cb));
+        Array.from(allowed).forEach((g) => {
+          if (!gs.has(g)) allowed.delete(g);
+        });
+      });
+      return allowed;
+    };
+
+    const showHint = (message) => {
+      if (!(hintEl instanceof HTMLElement)) return;
+      hintEl.textContent = message;
+      hintEl.hidden = !message;
+    };
+
+    const syncMultiSelection = (transientMsg = "") => {
+      const checkedBoxes = checkboxes.filter((cb) => cb.checked);
+      const allowedSet = computeCompatibleGenders(checkedBoxes);
+      const limitReached = maxNew > 0 && checkedBoxes.length >= maxNew;
+
+      checkboxes.forEach((cb) => {
+        const card = cb.closest(".event-card");
+        const gs = getAllowedGenders(cb);
+        const genderConflict = !cb.checked && allowedSet.size > 0 && !gs.some((g) => allowedSet.has(g));
+        const isOverLimit = !cb.checked && (maxNew <= 0 || limitReached);
+
+        cb.disabled = !cb.checked && (genderConflict || isOverLimit);
+        if (card instanceof HTMLElement) {
+          card.classList.toggle("is-multi-selected", cb.checked);
+          card.classList.toggle("is-gender-conflict", genderConflict);
+          card.classList.toggle("is-limit-disabled", !genderConflict && isOverLimit);
+        }
+      });
+
+      if (counterEl instanceof HTMLElement) {
+        if (maxNew <= 0) {
+          counterEl.textContent = `Maximum ${maxTotal} / ${maxTotal} events registered under your single login.`;
+        } else if (checkedBoxes.length === 0) {
+          counterEl.textContent = `Select up to ${maxNew} event(s) (Max ${maxTotal} per student under 1 Login)`;
+        } else {
+          const names = checkedBoxes.map((cb) => cb.getAttribute("data-ev-name") || cb.value);
+          const divNote =
+            allowedSet.size === 1
+              ? ` • ${allowedSet.has("boys") ? "Boys" : "Girls"} Division`
+              : "";
+          counterEl.textContent = `${checkedBoxes.length} / ${maxNew} selected${divNote}: ${names.join(", ")}`;
+        }
+      }
+
+      if (transientMsg) {
+        showHint(transientMsg);
+      } else if (allowedSet.size === 0) {
+        showHint("Boys-only and Girls-only events cannot be mixed in the same registration.");
+      } else if (
+        checkedBoxes.some((cb) => getAllowedGenders(cb).length === 1) &&
+        checkboxes.some((cb) => !cb.checked && !getAllowedGenders(cb).some((g) => allowedSet.has(g)))
+      ) {
+        const onlyLabel = allowedSet.has("boys") ? "Boys-only" : "Girls-only";
+        showHint(`${onlyLabel} event selected — opposite-division events are disabled.`);
+      } else if (limitReached) {
+        showHint(
+          `Selection limit reached (${maxNew} remaining slot${maxNew === 1 ? "" : "s"} out of ${maxTotal} max).`
+        );
+      } else {
+        showHint("");
+      }
+
+      if (continueBtn instanceof HTMLButtonElement) {
+        const canSubmit =
+          maxNew > 0 &&
+          checkedBoxes.length > 0 &&
+          allowedSet.size > 0 &&
+          checkedBoxes.length <= maxNew;
+        continueBtn.disabled = !canSubmit;
+        if (checkedBoxes.length === 1) {
+          continueBtn.textContent = "Continue with 1 Selected Event →";
+        } else if (checkedBoxes.length > 1) {
+          continueBtn.textContent = `Continue with ${checkedBoxes.length} Selected Events →`;
+        } else {
+          continueBtn.textContent = "Continue with Selected Events →";
+        }
+      }
+    };
+
+    multiSelectForm.addEventListener("change", (e) => {
+      const cb = e.target instanceof HTMLInputElement ? e.target : null;
+      if (!cb || !cb.hasAttribute("data-multi-event-check")) return;
+
+      const checkedBoxes = checkboxes.filter((el) => el.checked);
+      if (checkedBoxes.length > maxNew) {
+        cb.checked = false;
+        syncMultiSelection(`You can select at most ${maxNew} event(s) (${maxTotal} max per student).`);
+        return;
+      }
+      if (computeCompatibleGenders(checkedBoxes).size === 0) {
+        cb.checked = false;
+        syncMultiSelection("Boys-only and Girls-only events cannot be mixed together.");
+        return;
+      }
+      syncMultiSelection();
+    });
+
+    multiSelectForm.addEventListener("submit", (e) => {
+      const checkedBoxes = checkboxes.filter((el) => el.checked);
+      if (maxNew <= 0 || checkedBoxes.length === 0) {
+        e.preventDefault();
+        syncMultiSelection("Please select at least 1 event above to continue.");
+        return;
+      }
+      if (checkedBoxes.length > maxNew) {
+        e.preventDefault();
+        syncMultiSelection(`Please select no more than ${maxNew} event(s).`);
+        return;
+      }
+      if (computeCompatibleGenders(checkedBoxes).size === 0) {
+        e.preventDefault();
+        syncMultiSelection("Boys-only and Girls-only events cannot be mixed together.");
+      }
+    });
+
+    syncMultiSelection();
+    window.addEventListener("pageshow", () => syncMultiSelection());
+  }
 });

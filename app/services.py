@@ -274,6 +274,8 @@ DEPARTMENT_OPTIONS = [
     "Diploma Allied & Healthcare",
 ]
 
+MAX_EVENTS_PER_PLAYER = 3
+
 EVENT_PLAYER_SPECS: dict[str, dict] = {
     "cricket": {
         "primary_label": "Cricket (Eleveners) Specialization",

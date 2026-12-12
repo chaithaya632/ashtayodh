@@ -8,13 +8,14 @@ from typing import Annotated
 from urllib.parse import quote_plus
 
 import anyio
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import or_, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.ai_enhance import AIConfigMissingError, AIProviderError, enhance_tab_content
 from app.config import IS_HTTPS, IS_PRODUCTION, STATIC_DIR, TEMPLATES_DIR, UPLOAD_DIR, USE_R2_STORAGE
@@ -68,6 +69,7 @@ from app.services import (
     DEFAULT_TICKER_SETTINGS,
     DEPARTMENT_OPTIONS,
     DEVELOPER_TEAM,
+    MAX_EVENTS_PER_PLAYER,
     YEAR_OPTIONS,
     allowed_bracket_divisions_for_event,
     allowed_divisions_for_event,
@@ -809,28 +811,126 @@ def api_team_stats(slug: str, team_id: int, db: Session = Depends(get_db)):
 # =============================================================================
 # Public Player Event Registration & Player Login Portal
 # =============================================================================
-@app.get("/player/register", response_class=HTMLResponse)
-def player_register_select_event(
+def _get_account_registrations(db: Session, account_id: int) -> list[PlayerRegistration]:
+    """Load registrations for a player account with event metadata, ordered oldest-first."""
+    return list(
+        db.scalars(
+            select(PlayerRegistration)
+            .where(PlayerRegistration.account_id == account_id)
+            .options(selectinload(PlayerRegistration.event))
+            .order_by(PlayerRegistration.id.asc())
+        ).all()
+    )
+
+
+def _get_account_saved_photo(registrations: list[PlayerRegistration]) -> str:
+    """Return the newest non-empty photo_url across registrations, or empty string."""
+    for reg in reversed(registrations):
+        url = (reg.photo_url or "").strip()
+        if url:
+            return url
+    return ""
+
+
+def _prefill_player_context(db: Session, current_player: PlayerAccount | None) -> dict:
+    """Build registration prefill metadata and slot counts for an authenticated player."""
+    if not current_player:
+        return {
+            "existing_reg_slugs": set(),
+            "existing_reg_count": 0,
+            "existing_photo_url": "",
+            "locked_gender": "",
+            "prefill_form_data": {},
+        }
+    regs = _get_account_registrations(db, current_player.id)
+    existing_reg_slugs = {r.event.slug for r in regs if r.event}
+    existing_reg_count = len(regs)
+    existing_photo_url = _get_account_saved_photo(regs)
+    raw_gender = (current_player.gender or "").strip().lower()
+    locked_gender = raw_gender if existing_reg_count > 0 and raw_gender in ("boys", "girls") else ""
+    return {
+        "existing_reg_slugs": existing_reg_slugs,
+        "existing_reg_count": existing_reg_count,
+        "existing_photo_url": existing_photo_url,
+        "locked_gender": locked_gender,
+        "prefill_form_data": {
+            "roll_no": current_player.roll_no,
+            "full_name": current_player.full_name,
+            "gender": current_player.gender,
+            "year": current_player.year,
+            "department": current_player.department,
+            "phone": current_player.phone,
+        },
+    }
+
+
+def _render_register_step2(
     request: Request,
-    event: str = "",
-    gender: str = "",
-    db: Session = Depends(get_db),
-    admin: AdminUser | None = Depends(get_current_admin),
-):
-    selected_gender = gender.strip().lower()
-    if selected_gender not in ("boys", "girls"):
-        selected_gender = ""
-    if event.strip():
-        target = db.scalars(select(Event).where(Event.slug == event.strip())).first()
-        if target:
-            gq = f"?gender={selected_gender}" if selected_gender else ""
-            return RedirectResponse(url=f"/player/register/{target.slug}{gq}", status_code=302)
+    db: Session,
+    admin: AdminUser | None,
+    current_player: PlayerAccount | None,
+    selected_events: list[Event],
+    allowed_genders: tuple[str, ...],
+    selected_gender: str,
+    error_msg: str,
+    prefill: dict,
+    form_values: dict | None = None,
+    success_regs: list[PlayerRegistration] | None = None,
+    account_all_regs: list[PlayerRegistration] | None = None,
+    is_multi_submit: bool = False,
+    status_code: int = 200,
+) -> HTMLResponse:
+    """Render Step 2 of player registration for one or more selected events."""
+    existing_count = prefill["existing_reg_count"]
+    effective_count = len(account_all_regs) if account_all_regs else existing_count
+    ctx = _base_context(request, db, admin, player=current_player, show_bg_video=True)
+    ctx.update(
+        {
+            "step": 2,
+            "selected_events": selected_events,
+            "selected_event": selected_events[0],
+            "event_specs": {ev.slug: get_event_spec_config(ev.slug) for ev in selected_events},
+            "spec_cfg": get_event_spec_config(selected_events[0].slug),
+            "allowed_genders": allowed_genders,
+            "selected_gender": selected_gender,
+            "year_options": YEAR_OPTIONS,
+            "department_options": DEPARTMENT_OPTIONS,
+            "error": error_msg,
+            "success_regs": success_regs,
+            "success_reg": success_regs[0] if success_regs else None,
+            "account_all_regs": account_all_regs or [],
+            "is_multi_submit": is_multi_submit,
+            "max_events_per_player": MAX_EVENTS_PER_PLAYER,
+            "existing_reg_slugs": sorted(prefill["existing_reg_slugs"]),
+            "existing_reg_count": existing_count,
+            "remaining_slots": max(0, MAX_EVENTS_PER_PLAYER - effective_count),
+            "existing_photo_url": prefill["existing_photo_url"],
+            "locked_gender": prefill["locked_gender"],
+            "form_data": form_values if form_values is not None else {},
+            "active_slug": "player-register",
+        }
+    )
+    return templates.TemplateResponse(request, "player_register.html", ctx, status_code=status_code)
+
+
+def _render_register_step1(
+    request: Request,
+    db: Session,
+    admin: AdminUser | None,
+    current_player: PlayerAccount | None,
+    selected_gender: str,
+    prefill: dict,
+    error_msg: str = "",
+    status_code: int = 200,
+) -> HTMLResponse:
+    """Render Step 1 event selection grid for player registration."""
     all_events = db.scalars(select(Event).order_by(Event.display_order, Event.id)).all()
     if selected_gender:
         events = [ev for ev in all_events if event_supports_gender(ev.slug, selected_gender)]
     else:
         events = all_events
-    ctx = _base_context(request, db, admin, show_bg_video=True)
+    existing_count = prefill["existing_reg_count"]
+    ctx = _base_context(request, db, admin, player=current_player, show_bg_video=True)
     ctx.update(
         {
             "step": 1,
@@ -838,10 +938,153 @@ def player_register_select_event(
             "selected_gender": selected_gender,
             "event_genders": {ev.slug: allowed_divisions_for_event(ev.slug) for ev in all_events},
             "event_specs": {ev.slug: get_event_spec_config(ev.slug) for ev in events},
+            "max_events_per_player": MAX_EVENTS_PER_PLAYER,
+            "existing_reg_slugs": sorted(prefill["existing_reg_slugs"]),
+            "existing_reg_count": existing_count,
+            "remaining_slots": max(0, MAX_EVENTS_PER_PLAYER - existing_count),
+            "existing_photo_url": prefill["existing_photo_url"],
+            "locked_gender": prefill["locked_gender"],
+            "error": error_msg,
             "active_slug": "player-register",
         }
     )
-    return templates.TemplateResponse(request, "player_register.html", ctx)
+    return templates.TemplateResponse(request, "player_register.html", ctx, status_code=status_code)
+
+
+@app.get("/player/register", response_class=HTMLResponse)
+def player_register_select_event(
+    request: Request,
+    event: str = "",
+    gender: str = "",
+    db: Session = Depends(get_db),
+    admin: AdminUser | None = Depends(get_current_admin),
+    current_player: PlayerAccount | None = Depends(get_current_player),
+):
+    prefill = _prefill_player_context(db, current_player)
+    locked_gender = prefill["locked_gender"]
+    selected_gender = gender.strip().lower()
+    if selected_gender not in ("boys", "girls"):
+        selected_gender = ""
+    if locked_gender:
+        selected_gender = locked_gender
+    if event.strip():
+        target = db.scalars(select(Event).where(Event.slug == event.strip())).first()
+        if target:
+            gq = f"?gender={selected_gender}" if selected_gender else ""
+            return RedirectResponse(url=f"/player/register/{target.slug}{gq}", status_code=302)
+    return _render_register_step1(
+        request=request,
+        db=db,
+        admin=admin,
+        current_player=current_player,
+        selected_gender=selected_gender,
+        prefill=prefill,
+    )
+
+
+def _dedupe_event_slugs(raw_values: list[str]) -> list[str]:
+    """Extract unique clean event slugs while preserving selection order."""
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for raw in raw_values:
+        for part in raw.split(","):
+            slug = part.strip().lower()
+            if slug and slug not in seen:
+                seen.add(slug)
+                ordered.append(slug)
+    return ordered
+
+
+@app.get("/player/register/multi", response_class=HTMLResponse)
+def player_register_multi_form(
+    request: Request,
+    events: Annotated[list[str], Query()] = [],
+    gender: str = "",
+    db: Session = Depends(get_db),
+    admin: AdminUser | None = Depends(get_current_admin),
+    current_player: PlayerAccount | None = Depends(get_current_player),
+):
+    clean_slugs = _dedupe_event_slugs(events)
+    if not clean_slugs:
+        return RedirectResponse(url="/player/register", status_code=303)
+
+    db_events = db.scalars(select(Event).where(Event.slug.in_(clean_slugs))).all()
+    by_slug = {ev.slug: ev for ev in db_events}
+    selected_events = [by_slug[s] for s in clean_slugs if s in by_slug]
+    if not selected_events:
+        return RedirectResponse(url="/player/register", status_code=303)
+
+    prefill = _prefill_player_context(db, current_player)
+    locked_gender = prefill["locked_gender"]
+    existing_count = prefill["existing_reg_count"]
+    existing_slugs = prefill["existing_reg_slugs"]
+    remaining_slots = max(0, MAX_EVENTS_PER_PLAYER - existing_count)
+    clean_gender = gender.strip().lower()
+
+    error_msg = ""
+    if len(selected_events) > MAX_EVENTS_PER_PLAYER:
+        selected_events = selected_events[:MAX_EVENTS_PER_PLAYER]
+        error_msg = f"Maximum {MAX_EVENTS_PER_PLAYER} events allowed per student."
+
+    allowed_genders = [
+        g
+        for g in ("boys", "girls")
+        if all(event_supports_gender(ev.slug, g) for ev in selected_events)
+    ]
+
+    if not error_msg:
+        if not allowed_genders:
+            error_msg = (
+                "Selected events include both Boys-only and Girls-only competitions. "
+                "Please pick events open for one category."
+            )
+        elif locked_gender and locked_gender not in allowed_genders:
+            error_msg = (
+                f"Your Roll Number is in the {locked_gender.title()} division; "
+                f"one or more selected events are not open for {locked_gender.title()}."
+            )
+        else:
+            already_registered = [ev.name for ev in selected_events if ev.slug in existing_slugs]
+            if already_registered:
+                error_msg = f"You are already registered for {', '.join(already_registered)}."
+            elif current_player and existing_count + len(selected_events) > MAX_EVENTS_PER_PLAYER:
+                error_msg = (
+                    f"Maximum {MAX_EVENTS_PER_PLAYER} events allowed per student. "
+                    f"You already have {existing_count} registered event(s) and can add up to {remaining_slots} more."
+                )
+            elif clean_gender in ("boys", "girls") and clean_gender not in allowed_genders:
+                allowed_label = "Boys" if allowed_genders == ["boys"] else "Girls"
+                error_msg = f"Selected events are open strictly for the {allowed_label} division."
+
+    if locked_gender and locked_gender in allowed_genders:
+        selected_gender = locked_gender
+    elif clean_gender in allowed_genders:
+        selected_gender = clean_gender
+    elif len(allowed_genders) == 1:
+        selected_gender = allowed_genders[0]
+    else:
+        selected_gender = ""
+
+    form_data = dict(prefill["prefill_form_data"])
+    if selected_gender:
+        form_data["gender"] = selected_gender
+    elif not form_data.get("gender"):
+        form_data.pop("gender", None)
+    form_data.setdefault("spec_by_slug", {})
+    form_data.setdefault("sec_by_slug", {})
+
+    return _render_register_step2(
+        request=request,
+        db=db,
+        admin=admin,
+        current_player=current_player,
+        selected_events=selected_events,
+        allowed_genders=tuple(allowed_genders),
+        selected_gender=selected_gender,
+        error_msg=error_msg,
+        prefill=prefill,
+        form_values=form_data,
+    )
 
 
 @app.get("/player/register/{event_slug}", response_class=HTMLResponse)
@@ -851,37 +1094,63 @@ def player_register_event_form(
     gender: str = "",
     db: Session = Depends(get_db),
     admin: AdminUser | None = Depends(get_current_admin),
+    current_player: PlayerAccount | None = Depends(get_current_player),
 ):
     event = db.scalars(select(Event).where(Event.slug == event_slug)).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
+    prefill = _prefill_player_context(db, current_player)
+    locked_gender = prefill["locked_gender"]
     allowed_genders = allowed_divisions_for_event(event.slug)
     clean_gender = gender.strip().lower()
     error_msg = ""
-    if clean_gender in ("boys", "girls") and clean_gender not in allowed_genders:
+
+    if locked_gender and locked_gender not in allowed_genders:
+        error_msg = (
+            f"Your Roll Number is in the {locked_gender.title()} division; "
+            f"{event.name} is not open for {locked_gender.title()}."
+        )
+        selected_gender = allowed_genders[0]
+    elif clean_gender in ("boys", "girls") and clean_gender not in allowed_genders:
         allowed_label = "Boys" if allowed_genders == ("boys",) else "Girls"
         error_msg = f"{event.name} is open strictly for the {allowed_label} division."
-        clean_gender = allowed_genders[0]
-    elif clean_gender not in allowed_genders:
-        clean_gender = allowed_genders[0] if len(allowed_genders) == 1 else ""
+        selected_gender = locked_gender if locked_gender in allowed_genders else allowed_genders[0]
+    elif locked_gender in allowed_genders:
+        selected_gender = locked_gender
+    elif clean_gender in allowed_genders:
+        selected_gender = clean_gender
+    else:
+        selected_gender = allowed_genders[0] if len(allowed_genders) == 1 else ""
 
-    ctx = _base_context(request, db, admin, show_bg_video=True)
-    ctx.update(
-        {
-            "step": 2,
-            "selected_event": event,
-            "allowed_genders": allowed_genders,
-            "selected_gender": clean_gender,
-            "spec_cfg": get_event_spec_config(event.slug),
-            "year_options": YEAR_OPTIONS,
-            "department_options": DEPARTMENT_OPTIONS,
-            "error": error_msg,
-            "success_reg": None,
-            "form_data": {"gender": clean_gender} if clean_gender else {},
-            "active_slug": "player-register",
-        }
+    if not error_msg and current_player:
+        if event.slug in prefill["existing_reg_slugs"]:
+            error_msg = f"Roll Number {current_player.roll_no} is already registered for {event.name}."
+        elif prefill["existing_reg_count"] >= MAX_EVENTS_PER_PLAYER:
+            error_msg = (
+                f"Maximum {MAX_EVENTS_PER_PLAYER} events allowed per student. "
+                f"Roll Number {current_player.roll_no} already has {prefill['existing_reg_count']} registered events."
+            )
+
+    form_data = dict(prefill["prefill_form_data"])
+    if selected_gender:
+        form_data["gender"] = selected_gender
+    elif not form_data.get("gender"):
+        form_data.pop("gender", None)
+    form_data.setdefault("spec_by_slug", {})
+    form_data.setdefault("sec_by_slug", {})
+
+    return _render_register_step2(
+        request=request,
+        db=db,
+        admin=admin,
+        current_player=current_player,
+        selected_events=[event],
+        allowed_genders=allowed_genders,
+        selected_gender=selected_gender,
+        error_msg=error_msg,
+        prefill=prefill,
+        form_values=form_data,
     )
-    return templates.TemplateResponse(request, "player_register.html", ctx)
 
 
 def _verify_player_password(account: PlayerAccount, raw_password: str) -> bool:
@@ -896,6 +1165,429 @@ def _verify_player_password(account: PlayerAccount, raw_password: str) -> bool:
         if norm_pw and norm_pw != clean_pw:
             return verify_password(account.password_hash, norm_pw)
     return False
+
+
+def _extract_form_str(form, *keys: str) -> str:
+    """Return the first non-empty string field among keys, else the first string value."""
+    first_str = ""
+    for key in keys:
+        val = form.get(key)
+        if isinstance(val, str):
+            if val.strip():
+                return val
+            if not first_str:
+                first_str = val
+    return first_str
+
+
+async def _handle_player_registration_submit(
+    *,
+    request: Request,
+    target_events: list[Event],
+    per_event_specs: dict[str, tuple[str, str]],
+    roll_no: str,
+    full_name: str,
+    year: str,
+    department: str,
+    gender: str,
+    phone: str,
+    photo: StarletteUploadFile | None,
+    db: Session,
+    admin: AdminUser | None,
+    current_player: PlayerAccount | None,
+    is_multi_route: bool = False,
+    has_invalid_slugs: bool = False,
+) -> HTMLResponse:
+    """Validate, verify ownership, reuse/save photo, and commit 1..3 event registrations."""
+    allowed_genders = tuple(
+        g
+        for g in ("boys", "girls")
+        if target_events and all(event_supports_gender(ev.slug, g) for ev in target_events)
+    )
+    clean_roll = normalize_roll_no(roll_no)[:40]
+    clean_name = full_name.strip()[:120]
+    clean_gender = gender.strip().lower()
+    if not clean_gender and len(allowed_genders) == 1:
+        clean_gender = allowed_genders[0]
+    clean_year = year.strip()[:30]
+    clean_dept = department.strip()[:60]
+    raw_phone = phone.strip()[:30]
+    clean_phone = normalize_phone(phone)
+
+    spec_by_slug: dict[str, str] = {}
+    sec_by_slug: dict[str, str] = {}
+    for ev in target_events:
+        raw_spec, raw_sec = per_event_specs.get(ev.slug, ("", ""))
+        spec_by_slug[ev.slug] = raw_spec.strip()[:120]
+        sec_by_slug[ev.slug] = raw_sec.strip()[:120]
+
+    form_data: dict = {
+        "roll_no": clean_roll,
+        "full_name": clean_name,
+        "gender": clean_gender,
+        "year": clean_year,
+        "department": clean_dept,
+        "phone": raw_phone,
+        "spec_by_slug": spec_by_slug,
+        "sec_by_slug": sec_by_slug,
+    }
+    if len(target_events) == 1:
+        only_slug = target_events[0].slug
+        form_data["player_spec"] = spec_by_slug[only_slug]
+        form_data["secondary_spec"] = sec_by_slug[only_slug]
+
+    error_msg = ""
+    error_status = 400
+    if not target_events:
+        error_msg = "Please select at least one valid event to register."
+    elif has_invalid_slugs:
+        error_msg = "One or more selected events were not found."
+    elif len(target_events) > MAX_EVENTS_PER_PLAYER:
+        error_msg = f"Maximum {MAX_EVENTS_PER_PLAYER} events allowed per student."
+    elif not allowed_genders:
+        error_msg = (
+            "Selected events include both Boys-only and Girls-only competitions. "
+            "Please pick events open for one category."
+        )
+    elif clean_gender not in ("boys", "girls"):
+        error_msg = "Please select your Category (Boys or Girls)."
+    else:
+        bad_gender_event = next(
+            (ev for ev in target_events if not event_supports_gender(ev.slug, clean_gender)),
+            None,
+        )
+        if bad_gender_event is not None:
+            ev_allowed = allowed_divisions_for_event(bad_gender_event.slug)
+            allowed_label = "Boys" if ev_allowed == ("boys",) else "Girls"
+            error_msg = f"{bad_gender_event.name} registration is only available for {allowed_label}."
+        elif len(clean_roll) < 3:
+            error_msg = "Please enter a valid college Roll Number (at least 3 characters)."
+        elif len(clean_name) < 2:
+            error_msg = "Please enter your Full Name."
+        elif not clean_year or not clean_dept:
+            error_msg = "Please select your Year, Department, and Event Specification."
+        elif clean_year not in YEAR_OPTIONS:
+            error_msg = "Please select a valid Academic Year from the list."
+        elif clean_dept not in DEPARTMENT_OPTIONS:
+            error_msg = "Please select a valid Department from the list."
+        else:
+            for ev in target_events:
+                chosen_spec = spec_by_slug[ev.slug]
+                if not chosen_spec:
+                    error_msg = (
+                        "Please select your Year, Department, and Event Specification."
+                        if len(target_events) == 1
+                        else f"Please select an Event Specification for {ev.name}."
+                    )
+                    break
+                allowed_specs = set(get_event_spec_config(ev.slug)["primary_options"])
+                if chosen_spec not in allowed_specs:
+                    error_msg = (
+                        "Please select a valid Event Specification from the list."
+                        if len(target_events) == 1
+                        else f"Please select a valid Event Specification for {ev.name}."
+                    )
+                    break
+            if not error_msg and not is_valid_player_phone(phone, clean_phone):
+                error_msg = (
+                    "Please enter a valid 10-digit Mobile Number "
+                    "(this is used as your Player Login password)."
+                )
+
+    account: PlayerAccount | None = None
+    is_owner = False
+    if not error_msg:
+        account = db.scalars(
+            select(PlayerAccount)
+            .where(PlayerAccount.roll_no == clean_roll)
+            .options(
+                selectinload(PlayerAccount.registrations).selectinload(PlayerRegistration.event)
+            )
+        ).first()
+        is_owner = current_player is not None and account is not None and current_player.id == account.id
+
+        if account and account.registrations and not is_owner:
+            if account.password_is_custom:
+                error_status = 403
+                error_msg = (
+                    f"Roll Number {clean_roll} already has a custom password set. "
+                    "Please sign in at Player Login before registering for another event."
+                )
+            else:
+                ip = get_client_ip(request)
+                reg_ip_key = f"reg:{ip}:{clean_roll}"
+                reg_roll_key = f"reg-roll:{clean_roll}"
+                if (
+                    login_rate_limiter.is_limited(reg_ip_key)
+                    or account_login_rate_limiter.is_limited(reg_roll_key)
+                ):
+                    error_status = 429
+                    error_msg = "Too many verification attempts. Please wait a few minutes."
+                elif not hmac.compare_digest(clean_phone, normalize_phone(account.phone)):
+                    ip_ok = login_rate_limiter.check_and_record(reg_ip_key)
+                    roll_ok = account_login_rate_limiter.check_and_record(reg_roll_key)
+                    if not ip_ok or not roll_ok:
+                        error_status = 429
+                        error_msg = "Too many verification attempts. Please wait a few minutes."
+                    else:
+                        error_status = 403
+                        error_msg = (
+                            f"Roll Number {clean_roll} is already registered. Enter the exact mobile number "
+                            "registered with this Roll Number, or sign in at Player Login first."
+                        )
+
+    if not error_msg and account and account.registrations and account.gender != clean_gender:
+        error_msg = (
+            f"Roll Number {clean_roll} is already registered under the {account.gender.title()} division. "
+            "Use the same Boys/Girls category for additional events."
+        )
+
+    if not error_msg:
+        target_ids = [ev.id for ev in target_events]
+        existing_dup = db.scalars(
+            select(PlayerRegistration)
+            .where(
+                PlayerRegistration.event_id.in_(target_ids),
+                PlayerRegistration.roll_no == clean_roll,
+            )
+            .options(selectinload(PlayerRegistration.event))
+        ).first()
+        if existing_dup:
+            dup_name = existing_dup.event.name if existing_dup.event else "one of the selected events"
+            error_msg = f"Roll Number {clean_roll} is already registered for {dup_name}."
+
+    if not error_msg:
+        existing_count = len(account.registrations) if account else 0
+        if existing_count + len(target_events) > MAX_EVENTS_PER_PLAYER:
+            error_msg = (
+                f"Maximum {MAX_EVENTS_PER_PLAYER} events allowed per student. "
+                f"Roll Number {clean_roll} already has {existing_count} registered event(s) "
+                f"and you selected {len(target_events)} more."
+            )
+
+    photo_url = ""
+    uploaded_new_photo = False
+    has_uploaded_photo = bool(photo is not None and (photo.filename or "").strip())
+    if not error_msg:
+        reusable_photo = _get_account_saved_photo(list(account.registrations)) if account else ""
+        if has_uploaded_photo and photo is not None:
+            try:
+                photo_url = await save_uploaded_image(photo, subdir="players")
+                uploaded_new_photo = True
+            except HTTPException as exc:
+                error_msg = str(exc.detail)
+                error_status = exc.status_code
+        elif reusable_photo and (
+            is_owner
+            or (account is not None and bool(account.registrations) and not account.password_is_custom)
+        ):
+            photo_url = reusable_photo
+            uploaded_new_photo = False
+        else:
+            error_msg = "Please upload your player photo (JPG, PNG, or WebP, max 5 MB)."
+            error_status = 400
+
+    def _render_error(err: str, status_code: int) -> HTMLResponse:
+        prefill = _prefill_player_context(db, current_player)
+        if not target_events:
+            return _render_register_step1(
+                request=request,
+                db=db,
+                admin=admin,
+                current_player=current_player,
+                selected_gender=prefill["locked_gender"] or (clean_gender if clean_gender in ("boys", "girls") else ""),
+                prefill=prefill,
+                error_msg=err,
+                status_code=status_code,
+            )
+        render_events = target_events[:MAX_EVENTS_PER_PLAYER]
+        render_allowed = tuple(
+            g
+            for g in ("boys", "girls")
+            if all(event_supports_gender(ev.slug, g) for ev in render_events)
+        )
+        selected_g = (
+            clean_gender
+            if clean_gender in render_allowed
+            else (render_allowed[0] if len(render_allowed) == 1 else "")
+        )
+        return _render_register_step2(
+            request=request,
+            db=db,
+            admin=admin,
+            current_player=current_player,
+            selected_events=render_events,
+            allowed_genders=render_allowed,
+            selected_gender=selected_g,
+            error_msg=err,
+            prefill=prefill,
+            form_values=form_data,
+            status_code=status_code,
+        )
+
+    if error_msg:
+        return _render_error(error_msg, error_status)
+
+    if not account:
+        account = PlayerAccount(
+            roll_no=clean_roll,
+            full_name=clean_name,
+            gender=clean_gender,
+            year=clean_year,
+            department=clean_dept,
+            phone=clean_phone,
+            password_hash=hash_password(clean_phone),
+            issued_password=clean_phone,
+            password_is_custom=False,
+        )
+        db.add(account)
+        db.flush()
+    else:
+        has_prior_regs = bool(account.registrations)
+        if not has_prior_regs:
+            account.full_name = clean_name
+            account.gender = clean_gender
+            account.year = clean_year
+            account.department = clean_dept
+            account.phone = clean_phone
+        elif is_owner:
+            account.full_name = clean_name
+            account.year = clean_year
+            account.department = clean_dept
+        if not account.password_hash:
+            account.phone = clean_phone
+            account.password_hash = hash_password(clean_phone)
+            account.issued_password = clean_phone
+            account.password_is_custom = False
+
+    for ev in target_events:
+        db.add(
+            PlayerRegistration(
+                account_id=account.id,
+                event_id=ev.id,
+                roll_no=clean_roll,
+                full_name=clean_name,
+                gender=clean_gender,
+                year=clean_year,
+                department=clean_dept,
+                phone=clean_phone,
+                player_spec=spec_by_slug[ev.slug],
+                secondary_spec=sec_by_slug[ev.slug],
+                photo_url=photo_url,
+                team_role="player",
+            )
+        )
+
+    try:
+        db.flush()
+        total_regs_now = len(_get_account_registrations(db, account.id))
+        if total_regs_now > MAX_EVENTS_PER_PLAYER:
+            db.rollback()
+            if uploaded_new_photo and photo_url:
+                delete_stored_image(photo_url)
+            return _render_error(
+                f"Maximum {MAX_EVENTS_PER_PLAYER} events allowed per student.",
+                400,
+            )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if uploaded_new_photo and photo_url:
+            delete_stored_image(photo_url)
+        dup_label = (
+            target_events[0].name
+            if len(target_events) == 1
+            else "one of the selected events"
+        )
+        return _render_error(
+            f"Roll Number {clean_roll} is already registered for {dup_label}.",
+            400,
+        )
+    except Exception:
+        db.rollback()
+        if uploaded_new_photo and photo_url:
+            delete_stored_image(photo_url)
+        raise
+
+    account_all_regs = _get_account_registrations(db, account.id)
+    by_event_id = {r.event_id: r for r in account_all_regs}
+    confirmed_regs = [by_event_id[ev.id] for ev in target_events if ev.id in by_event_id]
+    confirmed_events = [r.event for r in confirmed_regs if r.event] or target_events
+    prefill = _prefill_player_context(db, current_player)
+    return _render_register_step2(
+        request=request,
+        db=db,
+        admin=admin,
+        current_player=current_player,
+        selected_events=confirmed_events,
+        allowed_genders=allowed_genders,
+        selected_gender=clean_gender,
+        error_msg="",
+        prefill=prefill,
+        form_values={},
+        success_regs=confirmed_regs,
+        account_all_regs=account_all_regs,
+        is_multi_submit=len(confirmed_regs) > 1 or is_multi_route,
+        status_code=201,
+    )
+
+
+@app.post("/player/register/multi", response_class=HTMLResponse)
+async def player_register_multi_submit(
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: AdminUser | None = Depends(get_current_admin),
+    current_player: PlayerAccount | None = Depends(get_current_player),
+):
+    form = await request.form()
+    clean_slugs = _dedupe_event_slugs(
+        [raw for raw in form.getlist("event_slugs") if isinstance(raw, str)]
+    )
+    db_events = (
+        db.scalars(select(Event).where(Event.slug.in_(clean_slugs))).all() if clean_slugs else []
+    )
+    by_slug = {ev.slug: ev for ev in db_events}
+    target_events = [by_slug[s] for s in clean_slugs if s in by_slug]
+    has_invalid_slugs = len(target_events) != len(clean_slugs)
+
+    per_event_specs: dict[str, tuple[str, str]] = {}
+    is_single = len(target_events) == 1
+    for ev in target_events:
+        spec_keys = (
+            (f"spec_{ev.slug}", f"player_spec_{ev.slug}", "player_spec")
+            if is_single
+            else (f"spec_{ev.slug}", f"player_spec_{ev.slug}")
+        )
+        sec_keys = (
+            (f"sec_{ev.slug}", f"secondary_spec_{ev.slug}", "secondary_spec")
+            if is_single
+            else (f"sec_{ev.slug}", f"secondary_spec_{ev.slug}")
+        )
+        per_event_specs[ev.slug] = (
+            _extract_form_str(form, *spec_keys),
+            _extract_form_str(form, *sec_keys),
+        )
+
+    raw_photo = form.get("photo")
+    photo = raw_photo if isinstance(raw_photo, StarletteUploadFile) else None
+
+    return await _handle_player_registration_submit(
+        request=request,
+        target_events=target_events,
+        per_event_specs=per_event_specs,
+        roll_no=_extract_form_str(form, "roll_no"),
+        full_name=_extract_form_str(form, "full_name"),
+        year=_extract_form_str(form, "year"),
+        department=_extract_form_str(form, "department"),
+        gender=_extract_form_str(form, "gender"),
+        phone=_extract_form_str(form, "phone"),
+        photo=photo,
+        db=db,
+        admin=admin,
+        current_player=current_player,
+        is_multi_route=True,
+        has_invalid_slugs=has_invalid_slugs,
+    )
 
 
 @app.post("/player/register/{event_slug}", response_class=HTMLResponse)
@@ -918,203 +1610,22 @@ async def player_register_submit(
     event = db.scalars(select(Event).where(Event.slug == event_slug)).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
-
-    allowed_genders = allowed_divisions_for_event(event.slug)
-    spec_cfg = get_event_spec_config(event.slug)
-    allowed_specs = set(spec_cfg["primary_options"])
-
-    clean_roll = normalize_roll_no(roll_no)[:40]
-    clean_name = full_name.strip()[:120]
-    clean_gender = gender.strip().lower()
-    if not clean_gender and len(allowed_genders) == 1:
-        clean_gender = allowed_genders[0]
-    clean_year = year.strip()[:30]
-    clean_dept = department.strip()[:60]
-    clean_spec = player_spec.strip()[:120]
-    raw_phone = phone.strip()[:30]
-    clean_phone = normalize_phone(phone)
-    clean_sec = secondary_spec.strip()[:120]
-
-    form_data = {
-        "roll_no": clean_roll,
-        "full_name": clean_name,
-        "gender": clean_gender,
-        "year": clean_year,
-        "department": clean_dept,
-        "phone": raw_phone,
-        "player_spec": clean_spec,
-        "secondary_spec": clean_sec,
-    }
-
-    error_msg = ""
-    error_status = 400
-    if clean_gender not in ("boys", "girls"):
-        error_msg = "Please select your Category (Boys or Girls)."
-    elif not event_supports_gender(event.slug, clean_gender):
-        allowed_label = "Boys" if allowed_genders == ("boys",) else "Girls"
-        error_msg = f"{event.name} registration is only available for {allowed_label}."
-    elif len(clean_roll) < 3:
-        error_msg = "Please enter a valid college Roll Number (at least 3 characters)."
-    elif len(clean_name) < 2:
-        error_msg = "Please enter your Full Name."
-    elif not clean_year or not clean_dept or not clean_spec:
-        error_msg = "Please select your Year, Department, and Event Specification."
-    elif clean_year not in YEAR_OPTIONS:
-        error_msg = "Please select a valid Academic Year from the list."
-    elif clean_dept not in DEPARTMENT_OPTIONS:
-        error_msg = "Please select a valid Department from the list."
-    elif clean_spec not in allowed_specs:
-        error_msg = "Please select a valid Event Specification from the list."
-    elif not is_valid_player_phone(phone, clean_phone):
-        error_msg = "Please enter a valid 10-digit Mobile Number (this is used as your Player Login password)."
-    elif not photo or not (photo.filename or "").strip():
-        error_msg = "Please upload your player photo (JPG, PNG, or WebP, max 5 MB)."
-
-    account: PlayerAccount | None = None
-    is_owner = False
-    if not error_msg:
-        account = db.scalars(
-            select(PlayerAccount)
-            .where(PlayerAccount.roll_no == clean_roll)
-            .options(selectinload(PlayerAccount.registrations))
-        ).first()
-        is_owner = current_player is not None and account is not None and current_player.id == account.id
-
-        if account and account.registrations and not is_owner:
-            if account.password_is_custom:
-                error_status = 403
-                error_msg = (
-                    f"Roll Number {clean_roll} already has a custom password set. "
-                    "Please sign in at Player Login before registering for another event."
-                )
-            else:
-                ip = get_client_ip(request)
-                reg_ip_key = f"reg:{ip}:{clean_roll}"
-                reg_roll_key = f"reg-roll:{clean_roll}"
-                if login_rate_limiter.is_limited(reg_ip_key) or account_login_rate_limiter.is_limited(reg_roll_key):
-                    error_status = 429
-                    error_msg = "Too many verification attempts. Please wait a few minutes."
-                elif not hmac.compare_digest(clean_phone, normalize_phone(account.phone)):
-                    ip_ok = login_rate_limiter.check_and_record(reg_ip_key)
-                    roll_ok = account_login_rate_limiter.check_and_record(reg_roll_key)
-                    if not ip_ok or not roll_ok:
-                        error_status = 429
-                        error_msg = "Too many verification attempts. Please wait a few minutes."
-                    else:
-                        error_status = 403
-                        error_msg = (
-                            f"Roll Number {clean_roll} is already registered. Enter the exact mobile number "
-                            "registered with this Roll Number, or sign in at Player Login first."
-                        )
-
-    if not error_msg:
-        existing = db.scalars(
-            select(PlayerRegistration).where(
-                PlayerRegistration.event_id == event.id,
-                PlayerRegistration.roll_no == clean_roll,
-            )
-        ).first()
-        if existing:
-            error_msg = f"Roll Number {clean_roll} is already registered for {event.name}."
-
-    if not error_msg and account and account.registrations and account.gender != clean_gender:
-        error_msg = (
-            f"Roll Number {clean_roll} is already registered under the {account.gender.title()} division. "
-            "Use the same Boys/Girls category for additional events."
-        )
-
-    photo_url = ""
-    if not error_msg and photo is not None:
-        try:
-            photo_url = await save_uploaded_image(photo, subdir="players")
-        except HTTPException as exc:
-            error_msg = str(exc.detail)
-            error_status = exc.status_code
-
-    def _render_register_form(err: str, status_code: int, success_reg=None, form_values=None):
-        ctx = _base_context(request, db, admin, player=current_player, show_bg_video=True)
-        ctx.update(
-            {
-                "step": 2,
-                "selected_event": event,
-                "allowed_genders": allowed_genders,
-                "selected_gender": (
-                    clean_gender
-                    if clean_gender in allowed_genders
-                    else (allowed_genders[0] if len(allowed_genders) == 1 else "")
-                ),
-                "spec_cfg": spec_cfg,
-                "year_options": YEAR_OPTIONS,
-                "department_options": DEPARTMENT_OPTIONS,
-                "error": err,
-                "success_reg": success_reg,
-                "form_data": form_values if form_values is not None else {},
-                "active_slug": "player-register",
-            }
-        )
-        return templates.TemplateResponse(request, "player_register.html", ctx, status_code=status_code)
-
-    if error_msg:
-        return _render_register_form(error_msg, error_status, form_values=form_data)
-
-    if not account:
-        account = PlayerAccount(
-            roll_no=clean_roll,
-            full_name=clean_name,
-            gender=clean_gender,
-            year=clean_year,
-            department=clean_dept,
-            phone=clean_phone,
-            password_hash=hash_password(clean_phone),
-            issued_password=clean_phone,
-            password_is_custom=False,
-        )
-        db.add(account)
-        db.flush()
-    else:
-        has_prior_regs = bool(account.registrations)
-        if is_owner or not has_prior_regs:
-            account.full_name = clean_name
-            if not has_prior_regs:
-                account.gender = clean_gender
-            account.year = clean_year
-            account.department = clean_dept
-        if is_owner or not has_prior_regs or not account.password_hash:
-            account.phone = clean_phone
-            if not account.password_hash or (
-                not account.password_is_custom and account.issued_password != clean_phone
-            ):
-                account.password_hash = hash_password(clean_phone)
-                account.issued_password = clean_phone
-                account.password_is_custom = False
-
-    reg = PlayerRegistration(
-        account_id=account.id,
-        event_id=event.id,
-        roll_no=clean_roll,
-        full_name=clean_name,
-        gender=clean_gender,
-        year=clean_year,
-        department=clean_dept,
-        phone=clean_phone,
-        player_spec=clean_spec,
-        secondary_spec=clean_sec,
-        photo_url=photo_url,
-        team_role="player",
+    return await _handle_player_registration_submit(
+        request=request,
+        target_events=[event],
+        per_event_specs={event.slug: (player_spec, secondary_spec)},
+        roll_no=roll_no,
+        full_name=full_name,
+        year=year,
+        department=department,
+        gender=gender,
+        phone=phone,
+        photo=photo,
+        db=db,
+        admin=admin,
+        current_player=current_player,
+        is_multi_route=False,
     )
-    db.add(reg)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        delete_stored_image(photo_url)
-        return _render_register_form(
-            f"Roll Number {clean_roll} is already registered for {event.name}.",
-            400,
-            form_values=form_data,
-        )
-
-    return _render_register_form("", 201, success_reg=reg, form_values={})
 
 
 @app.get("/player/login", response_class=HTMLResponse)
@@ -1220,12 +1731,17 @@ def player_dashboard(
     registrations = db.scalars(
         select(PlayerRegistration)
         .where(PlayerRegistration.account_id == player.id)
+        .options(
+            selectinload(PlayerRegistration.event),
+            selectinload(PlayerRegistration.team).selectinload(Team.players),
+        )
         .order_by(PlayerRegistration.id.desc())
     ).all()
     ctx = _base_context(request, db, admin, player=player)
     ctx.update(
         {
             "registrations": registrations,
+            "max_events_per_player": MAX_EVENTS_PER_PLAYER,
             "msg": msg,
             "error": error,
             "active_slug": "player-login",
@@ -1449,6 +1965,15 @@ def admin_dashboard(
         else []
     )
     event_reg_counts = {ev.id: len(ev.registrations) for ev in events}
+    account_event_counts: dict[int, int] = {
+        acc_id: int(cnt)
+        for acc_id, cnt in db.execute(
+            select(
+                PlayerRegistration.account_id,
+                func.count(PlayerRegistration.id),
+            ).group_by(PlayerRegistration.account_id)
+        ).all()
+    }
 
     managed_team = (
         next((t for t in selected_teams if t.id == manage_team_id), None)
@@ -1506,6 +2031,7 @@ def admin_dashboard(
             "players_list": players_list,
             "event_players": event_players,
             "event_reg_counts": event_reg_counts,
+            "account_event_counts": account_event_counts,
             "teams_by_event": {ev.id: ev.teams for ev in events},
             "teams_by_event_division": teams_by_event_division,
             "event_allowed_divisions": {ev.slug: allowed_bracket_divisions_for_event(ev.slug) for ev in events},
@@ -2278,7 +2804,14 @@ def admin_delete_player(
     if not remaining:
         db.delete(account)
     db.commit()
-    delete_stored_image(photo_to_delete)
+    if photo_to_delete:
+        still_used = db.scalars(
+            select(PlayerRegistration.id)
+            .where(PlayerRegistration.photo_url == photo_to_delete)
+            .limit(1)
+        ).first()
+        if still_used is None:
+            delete_stored_image(photo_to_delete)
     return RedirectResponse(
         url=_players_redirect_url(
             f"Deleted registered player {name_label}",

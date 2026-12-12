@@ -2,13 +2,18 @@
 {% block title %}Player Dashboard — {{ festival_title }}{% endblock %}
 
 {% block content %}
+{% set max_events = max_events_per_player if max_events_per_player is defined else 3 %}
 <div class="section-header-bar glass-panel">
   <div>
     <h2>Welcome, {{ player.full_name }}</h2>
     <p class="section-sub">Roll No: <strong>{{ player.roll_no }}</strong> • {{ player.year }} • {{ player.department }}</p>
   </div>
-  <div style="display:flex; gap:8px; flex-wrap:wrap;">
-    <a href="/player/register" class="btn btn-gold btn-sm">+ Register Another Event</a>
+  <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+    {% if registrations|length >= max_events %}
+    <span class="pill-badge pill-badge-gold">Max {{ max_events }}/{{ max_events }} Events Registered</span>
+    {% else %}
+    <a href="/player/register" class="btn btn-gold btn-sm">+ Register Another Event ({{ registrations|length }}/{{ max_events }})</a>
+    {% endif %}
     <form method="post" action="/player/logout" style="display:inline;">
       <input type="hidden" name="csrf_token" value="{{ player_csrf_token }}" />
       <button type="submit" class="btn btn-terracotta btn-sm">Logout</button>
@@ -26,6 +31,20 @@
 <div class="split-2col">
   <div class="glass-panel" style="padding:20px;">
     <h3 class="panel-heading">My Event Registrations &amp; Squads ({{ registrations|length }})</h3>
+    <div class="glass-panel-inner unified-events-summary">
+      <p class="unified-events-sub" style="margin-bottom:{% if registrations %}8px{% else %}0{% endif %};">
+        <strong>Unified Player Account</strong> — All {{ registrations|length }} of {{ max_events }} allowed events appear here under one Roll Number (<strong>{{ player.roll_no }}</strong>)
+      </p>
+      {% if registrations %}
+      <div class="unified-events-pills">
+        {% for reg in registrations %}
+        <a href="/events/{{ reg.event.slug }}" class="pill-badge {% if reg.team %}pill-badge-gold{% endif %}">
+          {{ reg.event.name }} &bull; {{ reg.player_spec }}
+        </a>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
     {% if registrations %}
       {% for reg in registrations %}
       <div class="glass-panel-inner" style="padding:15px; margin-bottom:14px;">
@@ -75,8 +94,8 @@
           {% endfor %}
         </div>
         {% endif %}
-        <a href="/events/{{ reg.event.slug }}" class="btn btn-maroon btn-sm">Open {{ reg.event.name }} Bracket →</a>
         {% endif %}
+        <a href="/events/{{ reg.event.slug }}" class="btn btn-maroon btn-sm">Open {{ reg.event.name }} Bracket →</a>
       </div>
       {% endfor %}
     {% else %}
