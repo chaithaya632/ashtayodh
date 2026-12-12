@@ -189,7 +189,7 @@ OFFICIAL_BRACKETS: dict[tuple[str, str], tuple[tuple[str, str, str], ...]] = {
     ),
 }
 
-CIRCULAR_CATALOG_VERSION = "phone-marquee-2026-12-12-v6"
+CIRCULAR_CATALOG_VERSION = "hero-organizer-2026-12-12-v7"
 
 DEFAULT_TICKER_SETTINGS: dict[str, str] = {
     "ticker_badge_1": "LIVE",
@@ -780,16 +780,19 @@ def sync_circular_catalog(db: Session) -> None:
 
     setting_updates = {
         "college_name": (
-            {"NRI Institute of Technology"},
-            "NRI College of Medical Lab Technology",
+            {"NRI Institute of Technology", "NRI College of Medical Lab Technology"},
+            "NRI College of Allied Health Care Sciences & Medical Laboratory Sciences",
         ),
         "festival_subtitle": (
             {"NRI College Cultural & Sports Epic • Events & Finance Portal"},
             "Intra Mural Tournament • Chinakakani, Guntur Dist. (A.P.)",
         ),
         "footer_address": (
-            {"NRI College Campus, Agiripalli / Vijayawada Road, AP"},
-            "NRI College of Medical Lab Technology, Chinakakani, Guntur Dist., A.P.",
+            {
+                "NRI College Campus, Agiripalli / Vijayawada Road, AP",
+                "NRI College of Medical Lab Technology, Chinakakani, Guntur Dist., A.P.",
+            },
+            "NRI College of Allied Health Care Sciences & Medical Laboratory Sciences, Chinakakani, Guntur Dist., A.P.",
         ),
     }
     for key, (old_defaults, new_val) in setting_updates.items():
@@ -886,13 +889,17 @@ def sync_circular_catalog(db: Session) -> None:
         for div in allowed_bracket_divisions_for_event(slug):
             _apply_official_bracket_migration(db, ev, div)
 
-    # Update untouched Slide 1 caption to include 2023 AHS & MLS credit
+    # Update untouched Slide 1 caption to current organizer & Intra Mural Tournament credit
     s1 = db.scalars(select(Slide).where(Slide.display_order == 1)).first()
     if s1 and s1.caption in (
         "Eight Arenas of Valor, Culture & Heritage at NRI College",
         "NRI College of Medical Lab Technology & Allied Healthcare (Boys & Girls)",
+        "Event by 2023 AHS & MLS at NRI College of Medical Lab Technology • Chinakakani, Guntur Dist. (A.P.)",
     ):
-        s1.caption = "Event by 2023 AHS & MLS at NRI College of Medical Lab Technology • Chinakakani, Guntur Dist. (A.P.)"
+        s1.caption = (
+            "Event Organised by NRI College of Allied Health Care Sciences & Medical Laboratory Sciences • "
+            "Intra Mural Tournament, Chinakakani, Guntur Dist. (A.P.)"
+        )
 
     # Ensure default marquee ticker settings exist without overwriting Admin edits
     for key, default_val in DEFAULT_TICKER_SETTINGS.items():
@@ -920,10 +927,10 @@ def seed_initial_data(db: Session) -> None:
 
     default_settings = {
         "finance_is_public": "true",
-        "college_name": "NRI College of Medical Lab Technology",
+        "college_name": "NRI College of Allied Health Care Sciences & Medical Laboratory Sciences",
         "festival_title": "ASHTAYODH",
         "festival_subtitle": "Intra Mural Tournament • Chinakakani, Guntur Dist. (A.P.)",
-        "footer_address": "NRI College of Medical Lab Technology, Chinakakani, Guntur Dist., A.P.",
+        "footer_address": "NRI College of Allied Health Care Sciences & Medical Laboratory Sciences, Chinakakani, Guntur Dist., A.P.",
         "footer_phone": "+91 866 246 9666",
         "footer_email": "ashtayodh@nri-events.edu.in",
         **DEFAULT_TICKER_SETTINGS,
@@ -972,7 +979,7 @@ def seed_initial_data(db: Session) -> None:
 
     if not db.scalars(select(Slide)).first():
         seed_slides = [
-            ("ASHTAYODH 2026 — Intra Mural Tournament", "Event by 2023 AHS & MLS at NRI College of Medical Lab Technology • Chinakakani, Guntur Dist. (A.P.)", "/static/images/slide-1.jpg"),
+            ("ASHTAYODH 2026 — Intra Mural Tournament", "Event Organised by NRI College of Allied Health Care Sciences & Medical Laboratory Sciences • Intra Mural Tournament, Chinakakani, Guntur Dist. (A.P.)", "/static/images/slide-1.jpg"),
             ("Cricket & Kabaddi Championship", "Eleveners Cricket & Seveners Kabaddi Boys & Girls Arenas", "/static/images/slide-2.jpg"),
             ("Girls Throwball & Tennikoit", "Dedicated Girls Arenas: Throwball Seveners & Tennikoit Singles/Doubles", "/static/images/slide-3.jpg"),
             ("Chess, Carroms & Badminton", "Singles & Doubles Tactical & Indoor Championship Arenas", "/static/images/slide-4.jpg"),

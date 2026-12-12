@@ -63,7 +63,9 @@ def test_public_pages_and_8_events(client: TestClient):
     home = client.get("/")
     assert home.status_code == 200
     assert "ASHTAYODH" in home.text
-    assert "Event by 2023 AHS &amp; MLS at NRI College of Medical Lab Technology" in home.text
+    assert "NRI College of Allied Health Care Sciences &amp; Medical Laboratory Sciences" in home.text
+    assert "Event Organised by NRI College of Allied Health Care Sciences &amp; Medical Laboratory Sciences" in home.text
+    assert "Intra Mural Tournament, Chinakakani, Guntur Dist. (A.P.)" in home.text
     assert "Cricket" in home.text
     assert "nav-tree-flyout" in home.text
     assert 'data-select-tab="rules-honor"' in home.text
@@ -608,7 +610,7 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
 
 
 def test_circular_catalog_upgrade_from_legacy_seed(client: TestClient):
-    from app.models import Event, SiteSetting, Team
+    from app.models import Event, SiteSetting, Slide, Team
     from app.services import CIRCULAR_CATALOG_VERSION, sync_circular_catalog
 
     # Simulate legacy production DB state prior to circular update
@@ -617,6 +619,11 @@ def test_circular_catalog_upgrade_from_legacy_seed(client: TestClient):
         row = db.get(SiteSetting, "college_name")
         if row:
             row.value = "NRI Institute of Technology"
+        s1_legacy = db.query(Slide).filter(Slide.display_order == 1).first()
+        if s1_legacy:
+            s1_legacy.caption = (
+                "Event by 2023 AHS & MLS at NRI College of Medical Lab Technology • Chinakakani, Guntur Dist. (A.P.)"
+            )
         for legacy_slug, target_slug in [
             ("chaturanga-chess", "chess"),
             ("nritya-classical-dance", "carroms"),
@@ -634,7 +641,10 @@ def test_circular_catalog_upgrade_from_legacy_seed(client: TestClient):
         seed_initial_data(db)
         sync_circular_catalog(db)
         assert db.get(SiteSetting, "catalog_version").value == CIRCULAR_CATALOG_VERSION
-        assert "Medical Lab Technology" in db.get(SiteSetting, "college_name").value
+        assert "Allied Health Care Sciences" in db.get(SiteSetting, "college_name").value
+        s1_after = db.query(Slide).filter(Slide.display_order == 1).first()
+        assert s1_after is not None
+        assert "NRI College of Allied Health Care Sciences & Medical Laboratory Sciences" in s1_after.caption
 
     events = client.get("/api/events").json()
     assert len(events) == 8

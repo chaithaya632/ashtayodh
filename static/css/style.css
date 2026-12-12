@@ -610,7 +610,7 @@ h1, h2, h3, h4, .serif {
 }
 
 .hero-slide-copy {
-  max-width: 650px;
+  max-width: 740px;
   background: rgba(255, 251, 239, 0.86);
   backdrop-filter: blur(18px) saturate(165%);
   -webkit-backdrop-filter: blur(18px) saturate(165%);
