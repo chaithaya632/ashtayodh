@@ -189,7 +189,7 @@ OFFICIAL_BRACKETS: dict[tuple[str, str], tuple[tuple[str, str, str], ...]] = {
     ),
 }
 
-CIRCULAR_CATALOG_VERSION = "delivery-ready-2026-12-12-v8"
+CIRCULAR_CATALOG_VERSION = "clean-eagle-hero-2026-12-12-v9"
 
 DEFAULT_TICKER_SETTINGS: dict[str, str] = {
     "ticker_badge_1": "LIVE",
@@ -889,10 +889,11 @@ def sync_circular_catalog(db: Session) -> None:
         for div in allowed_bracket_divisions_for_event(slug):
             _apply_official_bracket_migration(db, ev, div)
 
-    # Reset legacy or temporary Slide 1 content to official ASHTAYODH 2026 Eagle banner
+    # Keep organizer text strictly in top header lockup, NEVER over Slide 1 image
     s1 = db.scalars(select(Slide).where(Slide.display_order == 1)).first()
     if s1 and (
-        s1.title in ("CHILL BRO", "ASHTAYODH 2026 — Intra Mural Tournament")
+        s1.title in ("CHILL BRO", "ASHTAYODH 2026 — Intra Mural Tournament", "ASHTAYODH 2026 — Grand Sports Fest")
+        or (s1.caption or "").startswith("Event Organised by")
         or s1.caption
         in (
             "JUST CALM",
@@ -902,11 +903,8 @@ def sync_circular_catalog(db: Session) -> None:
         )
     ):
         s1.title = "ASHTAYODH 2026 — Grand Sports Fest"
-        s1.caption = (
-            "Event Organised by NRI College of Allied Health Care Sciences & Medical Laboratory Sciences • "
-            "Intra Mural Tournament, Chinakakani, Guntur Dist. (A.P.)"
-        )
-        s1.image_path = "/static/images/slide-1.jpg"
+        s1.caption = ""
+        s1.image_path = "/static/images/slide-1.jpg?v=2"
 
     # Remove seeded placeholder demo expenses from older versions while keeping real admin entries intact
     demo_expense_titles = (
@@ -996,7 +994,7 @@ def seed_initial_data(db: Session) -> None:
 
     if not db.scalars(select(Slide)).first():
         seed_slides = [
-            ("ASHTAYODH 2026 — Grand Sports Fest", "Event Organised by NRI College of Allied Health Care Sciences & Medical Laboratory Sciences • Intra Mural Tournament, Chinakakani, Guntur Dist. (A.P.)", "/static/images/slide-1.jpg"),
+            ("ASHTAYODH 2026 — Grand Sports Fest", "", "/static/images/slide-1.jpg?v=2"),
             ("Cricket & Kabaddi Championship", "Eleveners Cricket & Seveners Kabaddi Boys & Girls Arenas", "/static/images/slide-2.jpg"),
             ("Girls Throwball & Tennikoit", "Dedicated Girls Arenas: Throwball Seveners & Tennikoit Singles/Doubles", "/static/images/slide-3.jpg"),
             ("Chess, Carroms & Badminton", "Singles & Doubles Tactical & Indoor Championship Arenas", "/static/images/slide-4.jpg"),

@@ -66,12 +66,17 @@ def test_public_pages_and_8_events(client: TestClient):
     assert 'class="hero-organizer-banner"' not in home.text
     assert "/static/images/ashtayodh-eagle-crest.webp" in home.text
     assert 'class="brand-subtitle"' in home.text
+    assert 'class="brand-submeta"' in home.text
     assert "NRI College of Allied Health Care Sciences &amp; Medical Laboratory Sciences" in home.text
     assert "Event Organised by NRI College of Allied Health Care Sciences &amp; Medical Laboratory Sciences" in home.text
     assert "Intra Mural Tournament • Chinakakani, Guntur Dist. (A.P.)" in home.text
+    hero_html = home.text.split('id="heroSlider"', 1)[1].split("</section>", 1)[0]
+    assert "Event Organised by" not in hero_html
+    assert 'class="hero-slide-copy"' in hero_html  # Slides 2-6 keep editorial captions, Slide 1 omits overlay
+    assert hero_html.count('class="hero-slide-copy"') == 5
     css_res = client.get("/static/css/style.css")
     assert css_res.status_code == 200
-    assert "ASHTAYODH Fiery Eagle Pointer" in css_res.text
+    assert "ASHTAYODH Royal Heraldic Eagle Pointer" in css_res.text
     assert "Cricket" in home.text
     assert "nav-tree-flyout" in home.text
     assert 'data-select-tab="rules-honor"' in home.text
@@ -659,8 +664,15 @@ def test_circular_catalog_upgrade_from_legacy_seed(client: TestClient):
         s1_after = db.query(Slide).filter(Slide.display_order == 1).first()
         assert s1_after is not None
         assert s1_after.title == "ASHTAYODH 2026 — Grand Sports Fest"
-        assert s1_after.image_path == "/static/images/slide-1.jpg"
-        assert "NRI College of Allied Health Care Sciences & Medical Laboratory Sciences" in s1_after.caption
+        assert s1_after.image_path == "/static/images/slide-1.jpg?v=2"
+        assert s1_after.caption == ""
+
+        # Also verify upgrading a Slide 1 that previously had "Event Organised by..." clears it off the image
+        db.query(SiteSetting).filter(SiteSetting.key == "catalog_version").delete()
+        s1_after.caption = "Event Organised by NRI College of Allied Health Care Sciences & Medical Laboratory Sciences • Intra Mural Tournament"
+        db.commit()
+        sync_circular_catalog(db)
+        assert db.get(Slide, s1_after.id).caption == ""
         remaining_titles = {e.title for e in db.query(Expense).all()}
         assert "College Management Festival Grant" not in remaining_titles
         assert "Alumni Cultural Sponsorship" not in remaining_titles
