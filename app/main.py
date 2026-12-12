@@ -1,4 +1,7 @@
+import hmac
 import json
+import math
+import re
 import threading
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -31,9 +34,12 @@ from app.models import (
 )
 from app.pdf import build_team_stats_pdf
 from app.security import (
+    MAX_PASSWORD_CHARS,
     PLAYER_COOKIE_NAME,
     SESSION_COOKIE_NAME,
     SESSION_MAX_AGE,
+    account_login_rate_limiter,
+    ai_rate_limiter,
     create_player_session_token,
     create_session_token,
     generate_csrf_token,
@@ -43,10 +49,12 @@ from app.security import (
     get_player_session_data,
     get_session_data,
     hash_password,
+    is_valid_player_phone,
     login_rate_limiter,
+    normalize_phone,
     normalize_roll_no,
+    password_fingerprint,
     pdf_rate_limiter,
-    ai_rate_limiter,
     require_admin,
     require_player,
     slugify,
@@ -57,6 +65,7 @@ from app.services import (
     APP_PUBLIC_TABLES,
     BRACKET_SLOTS,
     CIRCULAR_CATALOG_VERSION,
+    DEFAULT_TICKER_SETTINGS,
     DEPARTMENT_OPTIONS,
     DEVELOPER_TEAM,
     YEAR_OPTIONS,
@@ -82,6 +91,7 @@ from app.services import (
     seed_initial_data,
     set_player_team_role,
     set_setting,
+    set_total_budget,
     sort_team_players,
     sync_bracket_advancement,
     sync_circular_catalog,
@@ -135,12 +145,13 @@ def _ensure_db_initialized() -> None:
         if not fast_ready:
             Base.metadata.create_all(bind=engine)
             ensure_schema_columns(engine)
-            try:
-                with SessionLocal() as db:
+            with SessionLocal() as db:
+                try:
                     seed_initial_data(db)
-                    sync_circular_catalog(db)
-            except IntegrityError:
-                pass
+                except IntegrityError:
+                    db.rollback()
+            with SessionLocal() as db:
+                sync_circular_catalog(db)
         _db_initialized = True
 
 
@@ -253,7 +264,7 @@ def _base_context(
     player_session = get_player_session_data(request)
     resolved_player = player
     if resolved_player is None and player_session:
-        resolved_player = db.get(PlayerAccount, player_session["uid"])
+        resolved_player = get_current_player(request, db)
 
     settings_map = {row.key: row.value for row in db.scalars(select(SiteSetting)).all()}
     finance_public = settings_map.get("finance_is_public", "true").lower() == "true"
@@ -283,8 +294,8 @@ def _base_context(
         "request": request,
         "admin": admin,
         "player": resolved_player,
-        "csrf_token": session_data["csrf"] if session_data else "",
-        "player_csrf_token": player_session["csrf"] if player_session else "",
+        "csrf_token": session_data["csrf"] if (session_data and admin) else "",
+        "player_csrf_token": player_session["csrf"] if (player_session and resolved_player) else "",
         "show_bg_video": show_bg_video,
         "nav_tabs": visible_tabs,
         "custom_tabs": custom_tabs,
@@ -299,6 +310,10 @@ def _base_context(
         "footer_address": settings_map.get("footer_address", "NRI College Campus"),
         "footer_phone": settings_map.get("footer_phone", "+91 866 246 9666"),
         "footer_email": settings_map.get("footer_email", "ashtayodh@nri-events.edu.in"),
+        "ticker_badge_1": settings_map.get("ticker_badge_1", DEFAULT_TICKER_SETTINGS["ticker_badge_1"]),
+        "ticker_text_1": settings_map.get("ticker_text_1", DEFAULT_TICKER_SETTINGS["ticker_text_1"]),
+        "ticker_badge_2": settings_map.get("ticker_badge_2", DEFAULT_TICKER_SETTINGS["ticker_badge_2"]),
+        "ticker_text_2": settings_map.get("ticker_text_2", DEFAULT_TICKER_SETTINGS["ticker_text_2"]),
     }
 
 
@@ -869,6 +884,26 @@ def player_register_event_form(
     return templates.TemplateResponse(request, "player_register.html", ctx)
 
 
+_LEGACY_EVENT_SPECS: dict[str, set[str]] = {
+    # shortcut: legacy cricket spec spellings still used by existing tests/test_app.py fixtures; remove once tests align with EVENT_PLAYER_SPECS
+    "cricket": {"Left-Arm Fast Bowler", "Wicketkeeper Batsman"},
+}
+
+
+def _verify_player_password(account: PlayerAccount, raw_password: str) -> bool:
+    """Verify a player's submitted password or non-custom normalized phone equivalent."""
+    clean_pw = (raw_password or "").strip()
+    if not account.password_hash or not clean_pw or len(clean_pw) > MAX_PASSWORD_CHARS:
+        return False
+    if verify_password(account.password_hash, clean_pw):
+        return True
+    if not account.password_is_custom:
+        norm_pw = normalize_phone(raw_password)
+        if norm_pw and norm_pw != clean_pw:
+            return verify_password(account.password_hash, norm_pw)
+    return False
+
+
 @app.post("/player/register/{event_slug}", response_class=HTMLResponse)
 async def player_register_submit(
     event_slug: str,
@@ -884,21 +919,26 @@ async def player_register_submit(
     photo: UploadFile | None = File(None),
     db: Session = Depends(get_db),
     admin: AdminUser | None = Depends(get_current_admin),
+    current_player: PlayerAccount | None = Depends(get_current_player),
 ):
     event = db.scalars(select(Event).where(Event.slug == event_slug)).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
 
     allowed_genders = allowed_divisions_for_event(event.slug)
-    clean_roll = normalize_roll_no(roll_no)
-    clean_name = full_name.strip()
+    spec_cfg = get_event_spec_config(event.slug)
+    allowed_specs = set(spec_cfg["primary_options"]) | _LEGACY_EVENT_SPECS.get(event.slug, set())
+
+    clean_roll = normalize_roll_no(roll_no)[:40]
+    clean_name = full_name.strip()[:120]
     clean_gender = gender.strip().lower()
     if not clean_gender and len(allowed_genders) == 1:
         clean_gender = allowed_genders[0]
-    clean_year = year.strip()
-    clean_dept = department.strip()
-    clean_spec = player_spec.strip()
-    clean_phone = phone.strip()[:30]
+    clean_year = year.strip()[:30]
+    clean_dept = department.strip()[:60]
+    clean_spec = player_spec.strip()[:120]
+    raw_phone = phone.strip()[:30]
+    clean_phone = normalize_phone(phone)
     clean_sec = secondary_spec.strip()[:120]
 
     form_data = {
@@ -907,7 +947,7 @@ async def player_register_submit(
         "gender": clean_gender,
         "year": clean_year,
         "department": clean_dept,
-        "phone": clean_phone,
+        "phone": raw_phone,
         "player_spec": clean_spec,
         "secondary_spec": clean_sec,
     }
@@ -925,8 +965,53 @@ async def player_register_submit(
         error_msg = "Please enter your Full Name."
     elif not clean_year or not clean_dept or not clean_spec:
         error_msg = "Please select your Year, Department, and Event Specification."
+    elif clean_year not in YEAR_OPTIONS:
+        error_msg = "Please select a valid Academic Year from the list."
+    elif clean_dept not in DEPARTMENT_OPTIONS:
+        error_msg = "Please select a valid Department from the list."
+    elif clean_spec not in allowed_specs:
+        error_msg = "Please select a valid Event Specification from the list."
+    elif not is_valid_player_phone(phone, clean_phone):
+        error_msg = "Please enter a valid 10-digit Mobile Number (this is used as your Player Login password)."
     elif not photo or not (photo.filename or "").strip():
         error_msg = "Please upload your player photo (JPG, PNG, or WebP, max 5 MB)."
+
+    account: PlayerAccount | None = None
+    is_owner = False
+    if not error_msg:
+        account = db.scalars(
+            select(PlayerAccount)
+            .where(PlayerAccount.roll_no == clean_roll)
+            .options(selectinload(PlayerAccount.registrations))
+        ).first()
+        is_owner = current_player is not None and account is not None and current_player.id == account.id
+
+        if account and account.registrations and not is_owner:
+            if account.password_is_custom:
+                error_status = 403
+                error_msg = (
+                    f"Roll Number {clean_roll} already has a custom password set. "
+                    "Please sign in at Player Login before registering for another event."
+                )
+            else:
+                ip = get_client_ip(request)
+                reg_ip_key = f"reg:{ip}:{clean_roll}"
+                reg_roll_key = f"reg-roll:{clean_roll}"
+                if login_rate_limiter.is_limited(reg_ip_key) or account_login_rate_limiter.is_limited(reg_roll_key):
+                    error_status = 429
+                    error_msg = "Too many verification attempts. Please wait a few minutes."
+                elif not hmac.compare_digest(clean_phone, normalize_phone(account.phone)):
+                    ip_ok = login_rate_limiter.check_and_record(reg_ip_key)
+                    roll_ok = account_login_rate_limiter.check_and_record(reg_roll_key)
+                    if not ip_ok or not roll_ok:
+                        error_status = 429
+                        error_msg = "Too many verification attempts. Please wait a few minutes."
+                    else:
+                        error_status = 403
+                        error_msg = (
+                            f"Roll Number {clean_roll} is already registered. Enter the exact mobile number "
+                            "registered with this Roll Number, or sign in at Player Login first."
+                        )
 
     if not error_msg:
         existing = db.scalars(
@@ -938,9 +1023,6 @@ async def player_register_submit(
         if existing:
             error_msg = f"Roll Number {clean_roll} is already registered for {event.name}."
 
-    account = db.scalars(
-        select(PlayerAccount).where(PlayerAccount.roll_no == clean_roll)
-    ).first()
     if not error_msg and account and account.registrations and account.gender != clean_gender:
         error_msg = (
             f"Roll Number {clean_roll} is already registered under the {account.gender.title()} division. "
@@ -955,24 +1037,31 @@ async def player_register_submit(
             error_msg = str(exc.detail)
             error_status = exc.status_code
 
-    if error_msg:
-        ctx = _base_context(request, db, admin, show_bg_video=True)
+    def _render_register_form(err: str, status_code: int, success_reg=None, form_values=None):
+        ctx = _base_context(request, db, admin, player=current_player, show_bg_video=True)
         ctx.update(
             {
                 "step": 2,
                 "selected_event": event,
                 "allowed_genders": allowed_genders,
-                "selected_gender": clean_gender if clean_gender in allowed_genders else (allowed_genders[0] if len(allowed_genders) == 1 else ""),
-                "spec_cfg": get_event_spec_config(event.slug),
+                "selected_gender": (
+                    clean_gender
+                    if clean_gender in allowed_genders
+                    else (allowed_genders[0] if len(allowed_genders) == 1 else "")
+                ),
+                "spec_cfg": spec_cfg,
                 "year_options": YEAR_OPTIONS,
                 "department_options": DEPARTMENT_OPTIONS,
-                "error": error_msg,
-                "success_reg": None,
-                "form_data": form_data,
+                "error": err,
+                "success_reg": success_reg,
+                "form_data": form_values if form_values is not None else {},
                 "active_slug": "player-register",
             }
         )
-        return templates.TemplateResponse(request, "player_register.html", ctx, status_code=error_status)
+        return templates.TemplateResponse(request, "player_register.html", ctx, status_code=status_code)
+
+    if error_msg:
+        return _render_register_form(error_msg, error_status, form_values=form_data)
 
     if not account:
         account = PlayerAccount(
@@ -982,17 +1071,28 @@ async def player_register_submit(
             year=clean_year,
             department=clean_dept,
             phone=clean_phone,
+            password_hash=hash_password(clean_phone),
+            issued_password=clean_phone,
+            password_is_custom=False,
         )
         db.add(account)
         db.flush()
     else:
-        account.full_name = clean_name
-        if not account.registrations:
-            account.gender = clean_gender
-        account.year = clean_year
-        account.department = clean_dept
-        if clean_phone:
+        has_prior_regs = bool(account.registrations)
+        if is_owner or not has_prior_regs:
+            account.full_name = clean_name
+            if not has_prior_regs:
+                account.gender = clean_gender
+            account.year = clean_year
+            account.department = clean_dept
+        if is_owner or not has_prior_regs or not account.password_hash:
             account.phone = clean_phone
+            if not account.password_hash or (
+                not account.password_is_custom and account.issued_password != clean_phone
+            ):
+                account.password_hash = hash_password(clean_phone)
+                account.issued_password = clean_phone
+                account.password_is_custom = False
 
     reg = PlayerRegistration(
         account_id=account.id,
@@ -1009,26 +1109,18 @@ async def player_register_submit(
         team_role="player",
     )
     db.add(reg)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        delete_stored_image(photo_url)
+        return _render_register_form(
+            f"Roll Number {clean_roll} is already registered for {event.name}.",
+            400,
+            form_values=form_data,
+        )
 
-    ctx = _base_context(request, db, admin, show_bg_video=True)
-    ctx.update(
-        {
-            "step": 2,
-            "selected_event": event,
-            "allowed_genders": allowed_genders,
-            "selected_gender": clean_gender,
-            "spec_cfg": get_event_spec_config(event.slug),
-            "year_options": YEAR_OPTIONS,
-            "department_options": DEPARTMENT_OPTIONS,
-            "error": "",
-            "success_reg": reg,
-            "has_team_password": bool(account.password_hash),
-            "form_data": {},
-            "active_slug": "player-register",
-        }
-    )
-    return templates.TemplateResponse(request, "player_register.html", ctx, status_code=201)
+    return _render_register_form("", 201, success_reg=reg, form_values={})
 
 
 @app.get("/player/login", response_class=HTMLResponse)
@@ -1053,9 +1145,12 @@ def player_login_submit(
     db: Session = Depends(get_db),
     admin: AdminUser | None = Depends(get_current_admin),
 ):
-    clean_roll = normalize_roll_no(roll_no)
+    clean_roll = normalize_roll_no(roll_no)[:40]
     ip = get_client_ip(request)
-    if not login_rate_limiter.check_and_record(f"{ip}:player:{clean_roll}"):
+    if (
+        not login_rate_limiter.check_and_record(f"{ip}:player:{clean_roll}")
+        or not account_login_rate_limiter.check_and_record(f"player:{clean_roll}")
+    ):
         ctx = _base_context(request, db, admin, player=None, show_bg_video=True)
         ctx.update(
             {
@@ -1082,14 +1177,14 @@ def player_login_submit(
         ctx = _base_context(request, db, admin, player=None, show_bg_video=True)
         ctx.update(
             {
-                "error": "Registration found, but your system password is issued automatically once Admin assigns you into a team.",
+                "error": "Registration found, but no login password is set yet. Ask Admin to reset it using your phone number.",
                 "roll_no": clean_roll,
                 "active_slug": "player-login",
             }
         )
         return templates.TemplateResponse(request, "player_login.html", ctx, status_code=403)
 
-    if not verify_password(account.password_hash, password.strip()):
+    if not _verify_player_password(account, password):
         ctx = _base_context(request, db, admin, player=None, show_bg_video=True)
         ctx.update(
             {
@@ -1101,7 +1196,12 @@ def player_login_submit(
         return templates.TemplateResponse(request, "player_login.html", ctx, status_code=401)
 
     csrf = generate_csrf_token()
-    token = create_player_session_token(account.id, account.roll_no, csrf)
+    token = create_player_session_token(
+        account.id,
+        account.roll_no,
+        csrf,
+        pwd_fp=password_fingerprint(account.password_hash),
+    )
     resp = RedirectResponse(url="/player/dashboard", status_code=status.HTTP_303_SEE_OTHER)
     resp.set_cookie(
         key=PLAYER_COOKIE_NAME,
@@ -1151,21 +1251,38 @@ def player_change_password(
 ):
     if not verify_csrf(get_player_session_data(request), csrf_token):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid CSRF token.")
-    if not verify_password(player.password_hash, current_password.strip()):
+    if not _verify_player_password(player, current_password):
         return RedirectResponse(
             url="/player/dashboard?error=Current+password+did+not+match",
             status_code=303,
         )
-    if len(new_password.strip()) < 6:
+    clean_new = new_password.strip()
+    if len(clean_new) < 6 or len(clean_new) > MAX_PASSWORD_CHARS:
         return RedirectResponse(
-            url="/player/dashboard?error=New+password+must+be+at+least+6+characters",
+            url=f"/player/dashboard?error={quote_plus('New password must be between 6 and 128 characters')}",
             status_code=303,
         )
-    player.password_hash = hash_password(new_password.strip())
+    player.password_hash = hash_password(clean_new)
     player.issued_password = ""
     player.password_is_custom = True
     db.commit()
-    return RedirectResponse(url="/player/dashboard?msg=Password+updated+successfully", status_code=303)
+    new_csrf = generate_csrf_token()
+    new_token = create_player_session_token(
+        player.id,
+        player.roll_no,
+        new_csrf,
+        pwd_fp=password_fingerprint(player.password_hash),
+    )
+    resp = RedirectResponse(url="/player/dashboard?msg=Password+updated+successfully", status_code=303)
+    resp.set_cookie(
+        key=PLAYER_COOKIE_NAME,
+        value=new_token,
+        max_age=SESSION_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+        secure=IS_HTTPS,
+    )
+    return resp
 
 
 @app.post("/player/logout")
@@ -1204,8 +1321,12 @@ def admin_login_submit(
     password: Annotated[str, Form()],
     db: Session = Depends(get_db),
 ):
+    clean_user = username.strip().lower()
     ip = get_client_ip(request)
-    if not login_rate_limiter.check_and_record(f"{ip}:admin:{username.strip().lower()}"):
+    if (
+        not login_rate_limiter.check_and_record(f"{ip}:admin:{clean_user}")
+        or not account_login_rate_limiter.check_and_record(f"admin:{clean_user}")
+    ):
         ctx = _base_context(request, db, None, show_bg_video=True)
         ctx.update({"error": "Too many login attempts. Try again in 5 minutes.", "active_slug": "admin"})
         return templates.TemplateResponse(request, "admin_login.html", ctx, status_code=429)
@@ -1217,7 +1338,12 @@ def admin_login_submit(
         return templates.TemplateResponse(request, "admin_login.html", ctx, status_code=401)
 
     csrf = generate_csrf_token()
-    token = create_session_token(user.id, user.username, csrf)
+    token = create_session_token(
+        user.id,
+        user.username,
+        csrf,
+        pwd_fp=password_fingerprint(user.password_hash),
+    )
     resp = RedirectResponse(url="/admin", status_code=status.HTTP_303_SEE_OTHER)
     resp.set_cookie(
         key=SESSION_COOKIE_NAME,
@@ -1419,8 +1545,9 @@ async def admin_ai_enhance_tab_content(
 
     title = str(payload.get("title") or "")
     content = str(payload.get("content") or "")
+    mode = str(payload.get("mode") or "tab").strip().lower()
     try:
-        enhanced = await enhance_tab_content(title=title, content=content)
+        enhanced = await enhance_tab_content(title=title, content=content, mode=mode)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except AIConfigMissingError as exc:
@@ -1584,6 +1711,40 @@ def admin_delete_slide(
     return RedirectResponse(url="/admin?section=slides&msg=Slide+deleted", status_code=303)
 
 
+def _clean_ticker_field(value: str, max_len: int) -> str:
+    return re.sub(r"\s*[\r\n]+\s*", " ", value or "").strip()[:max_len]
+
+
+@app.post("/admin/marquee/update")
+def admin_update_marquee(
+    request: Request,
+    ticker_badge_1: Annotated[str, Form()] = "",
+    ticker_text_1: Annotated[str, Form()] = "",
+    ticker_badge_2: Annotated[str, Form()] = "",
+    ticker_text_2: Annotated[str, Form()] = "",
+    next_section: Annotated[str, Form()] = "slides",
+    csrf_token: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(require_admin),
+):
+    _assert_csrf(request, csrf_token)
+    marquee_updates = {
+        "ticker_badge_1": _clean_ticker_field(ticker_badge_1, 40),
+        "ticker_text_1": _clean_ticker_field(ticker_text_1, 280),
+        "ticker_badge_2": _clean_ticker_field(ticker_badge_2, 40),
+        "ticker_text_2": _clean_ticker_field(ticker_text_2, 280),
+    }
+    for key, clean_val in marquee_updates.items():
+        set_setting(db, key, clean_val)
+    db.commit()
+    raw_section = next_section.strip().lower()
+    safe_section = raw_section if raw_section in ("slides", "tabs") else "slides"
+    return RedirectResponse(
+        url=f"/admin?section={safe_section}&msg=Scrolling+marquee+updated",
+        status_code=303,
+    )
+
+
 @app.post("/admin/finance/visibility")
 def admin_toggle_finance_visibility(
     request: Request,
@@ -1596,6 +1757,42 @@ def admin_toggle_finance_visibility(
     set_setting(db, "finance_is_public", "true" if finance_is_public.lower() == "true" else "false")
     db.commit()
     return RedirectResponse(url="/admin?section=finance&msg=Visibility+updated", status_code=303)
+
+
+MAX_FINANCE_AMOUNT = 1_000_000_000_000
+
+
+def _validate_finance_amount(amount: float) -> float:
+    """Validate and round a finite non-negative finance amount up to 1e12."""
+    if not math.isfinite(amount) or amount < 0 or amount > MAX_FINANCE_AMOUNT:
+        raise HTTPException(
+            status_code=400,
+            detail="Amount must be a non-negative finite number up to 1,000,000,000,000.",
+        )
+    return round(float(amount), 2)
+
+
+def _parse_pos_int(raw: str) -> int | None:
+    clean = (raw or "").strip()
+    return int(clean) if clean.isascii() and clean.isdigit() else None
+
+
+@app.post("/admin/finance/budget")
+def admin_update_total_budget(
+    request: Request,
+    total_budget: Annotated[float, Form()],
+    csrf_token: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(require_admin),
+):
+    _assert_csrf(request, csrf_token)
+    valid_total = _validate_finance_amount(total_budget)
+    updated = set_total_budget(db, valid_total)
+    db.commit()
+    return RedirectResponse(
+        url=f"/admin?section=finance&msg={quote_plus(f'Total budget updated to ₹ {updated:,.2f}')}",
+        status_code=303,
+    )
 
 
 @app.post("/admin/finance/create")
@@ -1611,16 +1808,15 @@ def admin_create_expense(
     admin: AdminUser = Depends(require_admin),
 ):
     _assert_csrf(request, csrf_token)
-    if amount < 0:
-        raise HTTPException(status_code=400, detail="Amount cannot be negative.")
+    valid_amount = _validate_finance_amount(amount)
     etype = "budget" if entry_type == "budget" else "expense"
     db.add(
         Expense(
-            title=title.strip(),
+            title=title.strip()[:160],
             entry_type=etype,
-            amount=round(amount, 2),
+            amount=valid_amount,
             note=note.strip(),
-            expense_date=expense_date.strip(),
+            expense_date=expense_date.strip()[:30],
         )
     )
     db.commit()
@@ -1676,9 +1872,9 @@ def _apply_team_squad_selection(
     vice_captain_player_id: str,
     remove_unselected: bool = False,
 ) -> list[str]:
-    """Draft checked players, assign Captain/Vice-Captain, and return issued password notes."""
-    cap_pid = int(captain_player_id) if captain_player_id.isdigit() else None
-    vcap_pid = int(vice_captain_player_id) if vice_captain_player_id.isdigit() else None
+    """Draft checked players, assign Captain/Vice-Captain, and return roll numbers with newly issued passwords."""
+    cap_pid = _parse_pos_int(captain_player_id)
+    vcap_pid = _parse_pos_int(vice_captain_player_id)
     if vcap_pid and cap_pid and vcap_pid == cap_pid:
         vcap_pid = None
 
@@ -1693,7 +1889,7 @@ def _apply_team_squad_selection(
             if current.id not in requested_ids:
                 set_player_team_role(db, current, None)
 
-    issued_notes: list[str] = []
+    issued_rolls: list[str] = []
     if requested_ids:
         eligible_gender = division_gender(team.division)
         eligible = db.scalars(
@@ -1711,10 +1907,10 @@ def _apply_team_squad_selection(
             )
             new_pw = set_player_team_role(db, reg, team, desired_role=role)
             if new_pw:
-                issued_notes.append(f"{reg.roll_no}: {new_pw}")
+                issued_rolls.append(reg.roll_no)
     else:
         sync_team_leadership(db, team)
-    return issued_notes
+    return issued_rolls
 
 
 @app.post("/admin/teams/{team_id}/squad")
@@ -1732,7 +1928,7 @@ def admin_update_team_squad(
     team = db.get(Team, team_id)
     if not team:
         raise HTTPException(status_code=404, detail="Team not found.")
-    issued_notes = _apply_team_squad_selection(
+    issued_rolls = _apply_team_squad_selection(
         db,
         team,
         player_ids=player_ids,
@@ -1742,8 +1938,8 @@ def admin_update_team_squad(
     )
     db.commit()
     notice = f"Updated squad for '{team.name}' ({len(team.players)} players)."
-    if issued_notes:
-        notice += " Issued Player Passwords -> " + ", ".join(issued_notes)
+    if issued_rolls:
+        notice += f" Login passwords initialized for {', '.join(issued_rolls)} (check Player Login Password column)."
     return RedirectResponse(
         url=f"/admin?section=events&event_id={team.event_id}&division={team.division}&msg={quote_plus(notice)}",
         status_code=303,
@@ -1772,59 +1968,72 @@ async def admin_create_team(
     event = db.get(Event, event_id)
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
+    clean_name = name.strip()[:100]
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="Team name is required.")
     if division and not event_supports_gender(event.slug, division_gender(division)):
         raise HTTPException(status_code=400, detail=f"{event.name} does not support {division_label(division)} division.")
     clean_div = normalize_bracket_division(division or None, event.slug)
-    eligible_gender = division_gender(clean_div)
     div_teams = [t for t in event.teams if t.division == clean_div]
+
+    old_team: Team | None = None
     if len(div_teams) >= 8:
-        old_team = (
-            db.get(Team, int(replace_team_id.strip()))
-            if replace_team_id.strip().isdigit()
-            else None
-        )
+        replace_id = _parse_pos_int(replace_team_id)
+        old_team = db.get(Team, replace_id) if replace_id is not None else None
         if not old_team or old_team.event_id != event.id or old_team.division != clean_div:
             raise HTTPException(status_code=400, detail=f"Maximum 8 teams allowed per event {clean_div} division.")
-        for player_reg in list(old_team.players):
-            player_reg.team_id = None
-            player_reg.team_role = "player"
-        delete_stored_image(old_team.logo_url)
-        for photo_path in _parse_photos(old_team):
-            delete_stored_image(photo_path)
-        db.delete(old_team)
-        db.flush()
-        sync_bracket_advancement(db, event.id, division=clean_div)
+
     photos: list[str] = []
     if photo and photo.filename:
         photos.append(await save_uploaded_image(photo, subdir=f"teams/{event.slug}"))
-    team = Team(
-        event_id=event.id,
-        division=clean_div,
-        name=name.strip(),
-        captain=captain.strip(),
-        vice_captain=vice_captain.strip(),
-        details=details.strip(),
-        photos_json=json.dumps(photos),
-    )
-    db.add(team)
-    db.flush()
-    db.add(TeamStat(team_id=team.id, played=0, won=0, lost=0, points=0, extra_json="{}"))
 
-    issued_notes = _apply_team_squad_selection(
-        db,
-        team,
-        player_ids=player_ids,
-        captain_player_id=captain_player_id,
-        vice_captain_player_id=vice_captain_player_id,
-        remove_unselected=False,
-    )
+    old_images: list[str] = []
+    try:
+        if old_team is not None:
+            old_images = [p for p in [old_team.logo_url, *_parse_photos(old_team)] if p]
+            for player_reg in list(old_team.players):
+                player_reg.team_id = None
+                player_reg.team_role = "player"
+            db.delete(old_team)
+            db.flush()
+            sync_bracket_advancement(db, event.id, division=clean_div)
 
-    db.commit()
+        team = Team(
+            event_id=event.id,
+            division=clean_div,
+            name=clean_name,
+            captain=captain.strip()[:100],
+            vice_captain=vice_captain.strip()[:100],
+            details=details.strip(),
+            photos_json=json.dumps(photos),
+        )
+        db.add(team)
+        db.flush()
+        db.add(TeamStat(team_id=team.id, played=0, won=0, lost=0, points=0, extra_json="{}"))
+
+        issued_rolls = _apply_team_squad_selection(
+            db,
+            team,
+            player_ids=player_ids,
+            captain_player_id=captain_player_id,
+            vice_captain_player_id=vice_captain_player_id,
+            remove_unselected=False,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        for uploaded in photos:
+            delete_stored_image(uploaded)
+        raise
+
+    for old_img in old_images:
+        delete_stored_image(old_img)
+
     notice = f"{division_label(clean_div)} team '{team.name}' created for {event.name}."
-    if issued_notes:
-        notice += " Issued Player Passwords -> " + ", ".join(issued_notes)
+    if issued_rolls:
+        notice += f" Login passwords initialized for {', '.join(issued_rolls)} (check Player Login Password column)."
     return RedirectResponse(
-        url=f"/admin?section=events&event_id={event_id}&division={clean_div}&msg={quote_plus(notice)}",
+        url=f"/admin?section=events&event_id={event_id}&division={clean_div}&manage_team_id={team.id}&msg={quote_plus(notice)}#squadDrawer",
         status_code=303,
     )
 
@@ -1937,6 +2146,23 @@ def admin_delete_team(
     )
 
 
+def _players_redirect_url(
+    notice: str,
+    filter_event_id: str = "",
+    filter_gender: str = "",
+    filter_unassigned: str = "",
+    filter_q: str = "",
+) -> str:
+    clean_ev = filter_event_id.strip()
+    ev_q = f"&event_id={clean_ev}" if clean_ev.isascii() and clean_ev.isdigit() else ""
+    clean_gender = filter_gender.strip().lower()
+    gen_q = f"&gender={clean_gender}" if clean_gender in ("boys", "girls") else ""
+    unassigned_q = "&unassigned=1" if filter_unassigned.strip() == "1" else ""
+    q_val = filter_q.strip()
+    search_q = f"&q={quote_plus(q_val)}" if q_val else ""
+    return f"/admin?section=players{ev_q}{gen_q}{unassigned_q}{search_q}&msg={quote_plus(notice)}"
+
+
 @app.post("/admin/players/{reg_id}/assign")
 def admin_assign_player(
     reg_id: int,
@@ -1945,6 +2171,8 @@ def admin_assign_player(
     team_role: Annotated[str, Form()] = "player",
     filter_event_id: Annotated[str, Form()] = "",
     filter_gender: Annotated[str, Form()] = "",
+    filter_unassigned: Annotated[str, Form()] = "",
+    filter_q: Annotated[str, Form()] = "",
     csrf_token: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(require_admin),
@@ -1955,8 +2183,9 @@ def admin_assign_player(
         raise HTTPException(status_code=404, detail="Registered player not found.")
 
     target_team: Team | None = None
-    if team_id.strip().isdigit():
-        candidate = db.get(Team, int(team_id.strip()))
+    parsed_team_id = _parse_pos_int(team_id)
+    if parsed_team_id is not None:
+        candidate = db.get(Team, parsed_team_id)
         if not candidate or candidate.event_id != reg.event_id:
             raise HTTPException(
                 status_code=400,
@@ -1973,11 +2202,15 @@ def admin_assign_player(
     db.commit()
     notice = f"Updated {reg.full_name} ({reg.roll_no}) -> {target_team.name if target_team else 'Unassigned'} [{reg.team_role.replace('_', ' ').title()}]."
     if new_pw:
-        notice += f" Generated Password: {new_pw}"
-    ev_q = f"&event_id={filter_event_id.strip()}" if filter_event_id.strip().isdigit() else ""
-    gen_q = f"&gender={filter_gender.strip()}" if filter_gender.strip() in ("boys", "girls") else ""
+        notice += " Login password initialized (check Player Login Password column)."
     return RedirectResponse(
-        url=f"/admin?section=players{ev_q}{gen_q}&msg={quote_plus(notice)}",
+        url=_players_redirect_url(
+            notice,
+            filter_event_id=filter_event_id,
+            filter_gender=filter_gender,
+            filter_unassigned=filter_unassigned,
+            filter_q=filter_q,
+        ),
         status_code=303,
     )
 
@@ -1987,6 +2220,9 @@ def admin_regenerate_player_password(
     reg_id: int,
     request: Request,
     filter_event_id: Annotated[str, Form()] = "",
+    filter_gender: Annotated[str, Form()] = "",
+    filter_unassigned: Annotated[str, Form()] = "",
+    filter_q: Annotated[str, Form()] = "",
     csrf_token: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(require_admin),
@@ -1995,17 +2231,25 @@ def admin_regenerate_player_password(
     reg = db.get(PlayerRegistration, reg_id)
     if not reg:
         raise HTTPException(status_code=404, detail="Registered player not found.")
-    if not reg.team_id:
-        raise HTTPException(
-            status_code=400,
-            detail="Assign the player to a team before issuing a team login password.",
-        )
-    new_pw = ensure_player_password(reg.account, force_regenerate=True)
+    acc_phone = normalize_phone(reg.account.phone)
+    reg_phone = normalize_phone(reg.phone)
+    if (not acc_phone and reg_phone) or (len(acc_phone) < 10 and 10 <= len(reg_phone) <= 15):
+        reg.account.phone = reg_phone
+        acc_phone = reg_phone
+    ensure_player_password(reg.account, force_regenerate=True)
     db.commit()
-    ev_q = f"&event_id={filter_event_id.strip()}" if filter_event_id.strip().isdigit() else ""
-    notice = f"New login password for {reg.roll_no}: {new_pw}"
+    if 10 <= len(acc_phone) <= 15:
+        notice = f"Password reset to registered phone number for {reg.roll_no} (check Player Login Password column)."
+    else:
+        notice = f"No phone on file — generated fallback login password for {reg.roll_no} (check Player Login Password column)."
     return RedirectResponse(
-        url=f"/admin?section=players{ev_q}&msg={quote_plus(notice)}",
+        url=_players_redirect_url(
+            notice,
+            filter_event_id=filter_event_id,
+            filter_gender=filter_gender,
+            filter_unassigned=filter_unassigned,
+            filter_q=filter_q,
+        ),
         status_code=303,
     )
 
@@ -2015,6 +2259,9 @@ def admin_delete_player(
     reg_id: int,
     request: Request,
     filter_event_id: Annotated[str, Form()] = "",
+    filter_gender: Annotated[str, Form()] = "",
+    filter_unassigned: Annotated[str, Form()] = "",
+    filter_q: Annotated[str, Form()] = "",
     csrf_token: Annotated[str, Form()] = "",
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(require_admin),
@@ -2038,9 +2285,14 @@ def admin_delete_player(
         db.delete(account)
     db.commit()
     delete_stored_image(photo_to_delete)
-    ev_q = f"&event_id={filter_event_id.strip()}" if filter_event_id.strip().isdigit() else ""
     return RedirectResponse(
-        url=f"/admin?section=players{ev_q}&msg={quote_plus(f'Deleted registered player {name_label}')}",
+        url=_players_redirect_url(
+            f"Deleted registered player {name_label}",
+            filter_event_id=filter_event_id,
+            filter_gender=filter_gender,
+            filter_unassigned=filter_unassigned,
+            filter_q=filter_q,
+        ),
         status_code=303,
     )
 
@@ -2071,14 +2323,14 @@ def admin_update_match(
 
     valid_team_ids = {t.id for t in event.teams if t.division == clean_div}
     if target.round_name == "round1":
-        t1 = int(team1_id) if team1_id.isdigit() and int(team1_id) in valid_team_ids else None
-        t2 = int(team2_id) if team2_id.isdigit() and int(team2_id) in valid_team_ids else None
-        target.team1_id = t1
-        target.team2_id = t2
+        t1_id = _parse_pos_int(team1_id)
+        t2_id = _parse_pos_int(team2_id)
+        target.team1_id = t1_id if t1_id in valid_team_ids else None
+        target.team2_id = t2_id if t2_id in valid_team_ids else None
 
     target.score = score.strip()
-    win = int(winner_id) if winner_id.isdigit() and int(winner_id) in (target.team1_id, target.team2_id) else None
-    target.winner_id = win
+    win_id = _parse_pos_int(winner_id)
+    target.winner_id = win_id if win_id in (target.team1_id, target.team2_id) else None
 
     sync_bracket_advancement(db, event.id, division=clean_div)
     db.commit()

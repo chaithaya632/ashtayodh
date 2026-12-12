@@ -83,11 +83,7 @@
         <p style="margin:0 0 8px;"><strong>Note:</strong> {{ success_reg.secondary_spec }}</p>
         {% endif %}
         <p style="margin:0; font-size:13px; color:var(--maroon); font-weight:600;">
-          {% if has_team_password %}
-          Your Roll Number already has an active Player Login password from an assigned team. You can log in now.
-          {% else %}
-          Password Notice: Once the Admin adds you into a {{ selected_event.name }} team, the system will generate a random login password for your Roll Number ({{ success_reg.roll_no }}).
-          {% endif %}
+          Login Ready: You can log in immediately at <a href="/player/login" style="text-decoration:underline; color:var(--maroon);">/player/login</a> using your <strong>Roll Number ({{ success_reg.roll_no }})</strong> and your <strong>registered Phone Number</strong> (or your custom password if changed).
         </p>
       </div>
     </div>
@@ -179,7 +175,7 @@
       </div>
 
       <div class="form-field">
-        <label for="phone">Phone / Contact (Optional)</label>
+        <label for="phone">Phone / Mobile Number * (Your Login Password)</label>
         <input
           id="phone"
           name="phone"
@@ -187,6 +183,9 @@
           class="form-control"
           value="{{ form_data.get('phone', '') }}"
           placeholder="10-digit mobile number"
+          inputmode="tel"
+          autocomplete="tel"
+          required
         />
       </div>
 

@@ -612,12 +612,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const enhanceBtn = target.closest("[data-ai-enhance]");
     if (enhanceBtn instanceof HTMLButtonElement) {
       const scope = enhanceBtn.closest("[data-ai-scope]");
-      const textarea = scope ? scope.querySelector('textarea[name="content"]') : null;
+      const textarea = scope ? scope.querySelector("textarea") : null;
       if (!(textarea instanceof HTMLTextAreaElement)) return;
       const titleInput = scope.querySelector('input[name="title"]');
-      const csrfInput = scope.querySelector('input[name="csrf_token"]');
+      const parentForm = enhanceBtn.form || scope.closest("form");
+      const csrfInput =
+        scope.querySelector('input[name="csrf_token"][data-admin-csrf]') ||
+        (parentForm ? parentForm.querySelector('input[name="csrf_token"][data-admin-csrf]') : null) ||
+        scope.querySelector('input[name="csrf_token"]') ||
+        (parentForm ? parentForm.querySelector('input[name="csrf_token"]') : null) ||
+        document.getElementById("adminCsrfToken") ||
+        document.querySelector("input[data-admin-csrf]");
       const undoBtn = scope.querySelector("[data-ai-undo]");
       const statusEl = scope.querySelector("[data-ai-status]");
+      const mode = enhanceBtn.dataset.aiMode || "tab";
+      const title =
+        enhanceBtn.dataset.aiTitle ||
+        (titleInput instanceof HTMLInputElement ? titleInput.value : "");
 
       const draft = textarea.value.trim();
       if (!draft) {
@@ -643,8 +654,9 @@ document.addEventListener("DOMContentLoaded", () => {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({
-            title: titleInput instanceof HTMLInputElement ? titleInput.value : "",
+            title,
             content: prevText,
+            mode,
             csrf_token: csrfInput instanceof HTMLInputElement ? csrfInput.value : "",
           }),
         });
@@ -658,7 +670,10 @@ document.addEventListener("DOMContentLoaded", () => {
         textarea.value = data.enhanced_content;
         if (undoBtn instanceof HTMLElement) undoBtn.hidden = false;
         if (statusEl) {
-          statusEl.textContent = "Enhanced! Review above, click Undo to revert, or Save/Add Tab.";
+          statusEl.textContent =
+            mode === "ticker"
+              ? "Enhanced! Review above, click Undo to revert, or Save Scrolling Marquee."
+              : "Enhanced! Review above, click Undo to revert, or Save/Add Tab.";
           statusEl.className = "ai-status-msg is-success";
         }
       } catch (err) {
@@ -676,7 +691,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const undoBtn = target.closest("[data-ai-undo]");
     if (undoBtn instanceof HTMLButtonElement) {
       const scope = undoBtn.closest("[data-ai-scope]");
-      const textarea = scope ? scope.querySelector('textarea[name="content"]') : null;
+      const textarea = scope ? scope.querySelector("textarea") : null;
       const statusEl = scope ? scope.querySelector("[data-ai-status]") : null;
       if (!(textarea instanceof HTMLTextAreaElement)) return;
       const stack = aiUndoStacks.get(textarea) || [];
@@ -755,5 +770,103 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     wizardEventSelect.addEventListener("change", syncWizardDivisions);
     syncWizardDivisions();
+  }
+
+  // 10. Manage Squad Quick-Pick Captain / Vice-Captain Sync
+  const manageSquadGrid = document.getElementById("manageSquadGrid");
+  const squadCapSelect = document.getElementById("squad_cap_id");
+  const squadVcSelect = document.getElementById("squad_vc_id");
+  if (
+    manageSquadGrid instanceof HTMLElement &&
+    squadCapSelect instanceof HTMLSelectElement &&
+    squadVcSelect instanceof HTMLSelectElement
+  ) {
+    const syncSquadRoleUI = () => {
+      const capId = squadCapSelect.value;
+      const vcId = squadVcSelect.value;
+
+      manageSquadGrid.querySelectorAll("[data-squad-pick-role]").forEach((btn) => {
+        if (!(btn instanceof HTMLButtonElement)) return;
+        const pid = btn.getAttribute("data-player-id") || "";
+        const role = btn.getAttribute("data-squad-pick-role");
+        const isCap = role === "captain" && Boolean(capId) && pid === capId;
+        const isVc = role === "vice_captain" && Boolean(vcId) && pid === vcId;
+        btn.classList.toggle("is-active-cap", isCap);
+        btn.classList.toggle("is-active-vc", isVc);
+        btn.setAttribute("aria-pressed", String(isCap || isVc));
+      });
+
+      manageSquadGrid.querySelectorAll(".wizard-player-card-squad").forEach((card) => {
+        if (!(card instanceof HTMLElement)) return;
+        const pid = card.getAttribute("data-player-id") || "";
+        card.classList.toggle("is-captain", Boolean(capId) && pid === capId);
+        card.classList.toggle("is-vice-captain", Boolean(vcId) && pid === vcId);
+      });
+    };
+
+    const ensureSquadPlayerChecked = (playerId) => {
+      if (!playerId) return;
+      const chk = Array.from(
+        manageSquadGrid.querySelectorAll('input[type="checkbox"][name="player_ids"]')
+      ).find((el) => el instanceof HTMLInputElement && el.value === playerId);
+      if (chk instanceof HTMLInputElement) chk.checked = true;
+    };
+
+    manageSquadGrid.addEventListener("click", (e) => {
+      const target = e.target instanceof Element ? e.target : null;
+      const pickBtn = target ? target.closest("[data-squad-pick-role]") : null;
+      if (!(pickBtn instanceof HTMLButtonElement)) return;
+      e.preventDefault();
+      const role = pickBtn.getAttribute("data-squad-pick-role");
+      const playerId = pickBtn.getAttribute("data-player-id") || "";
+      if (!playerId) return;
+
+      if (role === "captain") {
+        if (squadCapSelect.value === playerId) {
+          squadCapSelect.value = "";
+        } else {
+          squadCapSelect.value = playerId;
+          if (squadVcSelect.value === playerId) squadVcSelect.value = "";
+          ensureSquadPlayerChecked(playerId);
+        }
+      } else if (role === "vice_captain") {
+        if (squadVcSelect.value === playerId) {
+          squadVcSelect.value = "";
+        } else {
+          squadVcSelect.value = playerId;
+          if (squadCapSelect.value === playerId) squadCapSelect.value = "";
+          ensureSquadPlayerChecked(playerId);
+        }
+      }
+      syncSquadRoleUI();
+    });
+
+    manageSquadGrid.addEventListener("change", (e) => {
+      const chk = e.target instanceof HTMLInputElement ? e.target : null;
+      if (!chk || chk.name !== "player_ids") return;
+      if (!chk.checked) {
+        if (squadCapSelect.value === chk.value) squadCapSelect.value = "";
+        if (squadVcSelect.value === chk.value) squadVcSelect.value = "";
+      }
+      syncSquadRoleUI();
+    });
+
+    squadCapSelect.addEventListener("change", () => {
+      if (squadCapSelect.value) {
+        if (squadVcSelect.value === squadCapSelect.value) squadVcSelect.value = "";
+        ensureSquadPlayerChecked(squadCapSelect.value);
+      }
+      syncSquadRoleUI();
+    });
+
+    squadVcSelect.addEventListener("change", () => {
+      if (squadVcSelect.value) {
+        if (squadCapSelect.value === squadVcSelect.value) squadCapSelect.value = "";
+        ensureSquadPlayerChecked(squadVcSelect.value);
+      }
+      syncSquadRoleUI();
+    });
+
+    syncSquadRoleUI();
   }
 });

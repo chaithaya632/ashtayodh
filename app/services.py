@@ -1,7 +1,9 @@
 import json
+import math
+import re
 from sqlalchemy import inspect, select, text
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import ADMIN_PASSWORD, ADMIN_USERNAME
 from app.models import (
@@ -17,7 +19,7 @@ from app.models import (
     Team,
     TeamStat,
 )
-from app.security import generate_random_player_password, hash_password
+from app.security import generate_random_player_password, hash_password, normalize_phone
 
 BRACKET_SLOTS = [
     ("round1", "R1_1"),
@@ -187,7 +189,20 @@ OFFICIAL_BRACKETS: dict[tuple[str, str], tuple[tuple[str, str, str], ...]] = {
     ),
 }
 
-CIRCULAR_CATALOG_VERSION = "fixtures-2026-12-10-v4"
+CIRCULAR_CATALOG_VERSION = "phone-marquee-2026-12-12-v6"
+
+DEFAULT_TICKER_SETTINGS: dict[str, str] = {
+    "ticker_badge_1": "LIVE",
+    "ticker_text_1": (
+        "Hover over Events in the menu bar and point at Cricket (or any event) "
+        "to inspect its Transparent Tree Graph & Team Stats directly."
+    ),
+    "ticker_badge_2": "ASHTA ARENAS",
+    "ticker_text_2": (
+        "Click any of the 8 teams directly on the tree graph to view captain details, "
+        "photos, rankings & downloadable PDF reports in place."
+    ),
+}
 
 
 def allowed_divisions_for_event(event_slug: str) -> tuple[str, ...]:
@@ -249,16 +264,14 @@ YEAR_OPTIONS = [
 ]
 DEPARTMENT_OPTIONS = [
     "B.Sc. (MLT)",
-    "B.Sc. / Diploma Allied & Healthcare",
-    "Cardiology / Cathlab",
-    "CT Surgery",
-    "Anaesthesiology / Nephrology",
-    "Ophthalmology / Neurology",
-    "Radiology",
-    "Anatomy / Physiology / English",
-    "Microbiology / Pathology / Biochemistry",
-    "SPM / Pharmacology / General Medicine",
-    "General Surgery / Paediatrics / OB&GY",
+    "BSC-ANAESTHESIA",
+    "BSC-CARDIOLOGY",
+    "BSC-PERFUSION",
+    "BSC-NEUROLOGY",
+    "BSC-OPTHALMOLOGY",
+    "BSC-NEPHROLOGY",
+    "BSC-IMAGINE",
+    "Diploma Allied & Healthcare",
 ]
 
 EVENT_PLAYER_SPECS: dict[str, dict] = {
@@ -469,6 +482,42 @@ def compute_finance_summary(db: Session) -> dict:
         "balance": round(balance, 2),
         "entries": entries,
     }
+
+
+def set_total_budget(db: Session, new_total: float) -> float:
+    """Update budget entries so total sanctioned budget equals new_total."""
+    if not math.isfinite(new_total) or new_total < 0 or new_total > 1_000_000_000_000:
+        raise ValueError("Total budget must be a non-negative finite number up to 1,000,000,000,000.")
+    target = round(float(new_total), 2)
+    budget_entries = db.scalars(
+        select(Expense)
+        .where(Expense.entry_type == "budget")
+        .order_by(Expense.id.asc())
+    ).all()
+    if not budget_entries:
+        db.add(
+            Expense(
+                title="Total Sanctioned Festival Budget",
+                entry_type="budget",
+                amount=target,
+                note="Set directly by Admin",
+                expense_date="",
+            )
+        )
+    elif len(budget_entries) == 1:
+        budget_entries[0].amount = target
+    else:
+        other_sum = round(sum(e.amount for e in budget_entries[1:]), 2)
+        if target >= other_sum:
+            budget_entries[0].amount = round(target - other_sum, 2)
+        else:
+            budget_entries[0].title = "Total Sanctioned Festival Budget"
+            budget_entries[0].amount = target
+            budget_entries[0].note = "Updated directly by Admin"
+            for extra_entry in budget_entries[1:]:
+                db.delete(extra_entry)
+    db.flush()
+    return target
 
 
 def get_semi_final_team_ids_from_matches(matches: list[Match]) -> set[int]:
@@ -841,12 +890,22 @@ def sync_circular_catalog(db: Session) -> None:
     ):
         s1.caption = "Event by 2023 AHS & MLS at NRI College of Medical Lab Technology • Chinakakani, Guntur Dist. (A.P.)"
 
+    # Ensure default marquee ticker settings exist without overwriting Admin edits
+    for key, default_val in DEFAULT_TICKER_SETTINGS.items():
+        if not db.get(SiteSetting, key):
+            db.add(SiteSetting(key=key, value=default_val))
+
+    # Sync player account passwords to normalized phone numbers (preserving custom passwords)
+    sync_player_phone_passwords(db)
+
     set_setting(db, "catalog_version", CIRCULAR_CATALOG_VERSION)
     db.commit()
 
 
 def seed_initial_data(db: Session) -> None:
     """Idempotent seed for initial admin, settings, fixed tabs, slides, finance, and 8 events."""
+    if db.bind and not db.bind.dialect.name.startswith("sqlite"):
+        db.execute(text("SELECT pg_advisory_xact_lock(80417201)"))
     if not db.scalars(select(AdminUser)).first():
         db.add(
             AdminUser(
@@ -863,6 +922,7 @@ def seed_initial_data(db: Session) -> None:
         "footer_address": "NRI College of Medical Lab Technology, Chinakakani, Guntur Dist., A.P.",
         "footer_phone": "+91 866 246 9666",
         "footer_email": "ashtayodh@nri-events.edu.in",
+        **DEFAULT_TICKER_SETTINGS,
     }
     for k, v in default_settings.items():
         if not db.get(SiteSetting, k):
@@ -1018,14 +1078,43 @@ def ensure_schema_columns(db_engine: Engine) -> None:
 
 
 def ensure_player_password(account: PlayerAccount, force_regenerate: bool = False) -> str | None:
-    """Issue a system-generated random password once a player joins a team (or when admin resets)."""
+    """Issue a player's normalized phone number as password (or random fallback if no phone)."""
     if not force_regenerate and account.password_hash:
         return None
-    raw_password = generate_random_player_password()
+    norm_phone = normalize_phone(account.phone)
+    raw_password = norm_phone if 10 <= len(norm_phone) <= 15 else generate_random_player_password()
     account.password_hash = hash_password(raw_password)
     account.issued_password = raw_password
     account.password_is_custom = False
     return raw_password
+
+
+def sync_player_phone_passwords(db: Session) -> None:
+    """Ensure non-custom player accounts use their normalized phone number as login password."""
+    accounts = db.scalars(
+        select(PlayerAccount)
+        .where(PlayerAccount.password_is_custom.is_(False))
+        .options(selectinload(PlayerAccount.registrations))
+    ).all()
+    for account in accounts:
+        candidates = [account.phone] + [
+            reg.phone for reg in sorted(account.registrations, key=lambda r: r.id, reverse=True)
+        ]
+        norm_phone = next(
+            (p for p in (normalize_phone(c) for c in candidates) if 10 <= len(p) <= 15),
+            "",
+        )
+        if not norm_phone:
+            continue
+        if (
+            account.phone != norm_phone
+            or account.issued_password != norm_phone
+            or not account.password_hash
+        ):
+            account.phone = norm_phone
+            account.password_hash = hash_password(norm_phone)
+            account.issued_password = norm_phone
+    db.flush()
 
 
 def set_player_team_role(
@@ -1067,6 +1156,9 @@ def set_player_team_role(
     return issued_now
 
 
+_LEADERSHIP_ROLL_RE = re.compile(r"\([A-Z0-9-]{3,}\)\s*$")
+
+
 def sync_team_leadership(db: Session, team: Team) -> None:
     """Sync team.captain & team.vice_captain from assigned squad roles if present."""
     squad = db.scalars(
@@ -1076,11 +1168,11 @@ def sync_team_leadership(db: Session, team: Team) -> None:
     vcap = next((p for p in squad if p.team_role == "vice_captain"), None)
     if cap:
         team.captain = f"{cap.full_name} ({cap.roll_no})"
-    elif squad and any(f"({p.roll_no})" in team.captain for p in squad):
+    elif _LEADERSHIP_ROLL_RE.search(team.captain or ""):
         team.captain = ""
     if vcap:
         team.vice_captain = f"{vcap.full_name} ({vcap.roll_no})"
-    else:
+    elif _LEADERSHIP_ROLL_RE.search(team.vice_captain or ""):
         team.vice_captain = ""
     db.flush()
 

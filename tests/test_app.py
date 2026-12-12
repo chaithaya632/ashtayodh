@@ -17,14 +17,21 @@ storage_mod.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 from app.config import ADMIN_PASSWORD, ADMIN_USERNAME
 from app.database import Base, SessionLocal, engine
 from app.main import app
-from app.security import login_rate_limiter, pdf_rate_limiter
+from app.security import (
+    account_login_rate_limiter,
+    ai_rate_limiter,
+    login_rate_limiter,
+    pdf_rate_limiter,
+)
 from app.services import seed_initial_data
 
 
 @pytest.fixture(autouse=True)
 def reset_db():
     login_rate_limiter.clear()
+    account_login_rate_limiter.clear()
     pdf_rate_limiter.clear()
+    ai_rate_limiter.clear()
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
@@ -278,6 +285,7 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
             "full_name": "Kavya Sri",
             "year": "B.Sc. 2nd Year",
             "department": "B.Sc. (MLT)",
+            "phone": "9876500001",
             "player_spec": "Setter",
         },
         files={"photo": ("kavya.png", _sample_png(), "image/png")},
@@ -293,6 +301,7 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
             "full_name": "Kiran Raj",
             "year": "B.Sc. 2nd Year",
             "department": "B.Sc. (MLT)",
+            "phone": "9876500002",
             "player_spec": "Tennikoit — Singles Specialist",
         },
         files={"photo": ("kiran.png", _sample_png(), "image/png")},
@@ -309,11 +318,12 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
             "full_name": "Arjun Varma",
             "year": "B.Sc. 3rd Year",
             "department": "B.Sc. (MLT)",
+            "phone": "9876543210",
             "player_spec": "Right-Hand Batsman",
         },
     )
     assert no_photo.status_code == 400
-    assert "upload your player photo" in no_photo.text
+    assert "Please upload your player photo" in no_photo.text
 
     # Register Cricket Boy, Athletics Boy (same roll), Kabaddi Boy, and Cricket Girl
     r1 = client.post(
@@ -345,6 +355,7 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
             "full_name": "Arjun Varma",
             "year": "B.Sc. 3rd Year",
             "department": "B.Sc. (MLT)",
+            "phone": "9876543210",
             "player_spec": "Raider (Right/Left)",
         },
         files={"photo": ("bad.png", _sample_png(), "image/png")},
@@ -361,6 +372,7 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
             "full_name": "Arjun Varma",
             "year": "B.Sc. 3rd Year",
             "department": "B.Sc. (MLT)",
+            "phone": "9876543210",
             "player_spec": "Right-Hand Batsman",
         },
         files={"photo": ("dup.png", _sample_png(), "image/png")},
@@ -377,6 +389,7 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
             "full_name": "Arjun Varma",
             "year": "B.Sc. 3rd Year",
             "department": "B.Sc. (MLT)",
+            "phone": "9876543210",
             "player_spec": "100m Run",
         },
         files={"photo": ("arjun_ath.png", _sample_png(), "image/png")},
@@ -391,7 +404,8 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
             "roll_no": "23KP1A0499",
             "full_name": "Bhanu Teja",
             "year": "B.Sc. 2nd Year",
-            "department": "Radiology",
+            "department": "BSC-IMAGINE",
+            "phone": "9876511111",
             "player_spec": "Raider (Right/Left)",
         },
         files={"photo": ("bhanu.png", _sample_png(), "image/png")},
@@ -410,19 +424,32 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
             "roll_no": "23MLT201",
             "full_name": "Divya Lakshmi",
             "year": "Diploma 2nd Year",
-            "department": "Cardiology / Cathlab",
+            "department": "BSC-CARDIOLOGY",
+            "phone": "9876522222",
             "player_spec": "Batting All-Rounder",
         },
         files={"photo": ("divya.png", _sample_png(), "image/png")},
     )
     assert r_girl.status_code == 201
 
-    # Player cannot login before getting into a team (password not generated yet)
-    pre_login = client.post(
+    # Player CAN log in immediately with Roll No + registered Phone (even +91 formatted) before team assignment
+    bad_pre_login = client.post(
         "/player/login",
-        data={"roll_no": "23KP1A0501", "password": "anything"},
+        data={"roll_no": "23KP1A0501", "password": "wrong-password"},
     )
-    assert pre_login.status_code == 403
+    assert bad_pre_login.status_code == 401
+
+    with TestClient(app) as pre_player_client:
+        pre_login = pre_player_client.post(
+            "/player/login",
+            data={"roll_no": "23kp1a0501", "password": "+91 98765 43210"},
+            follow_redirects=False,
+        )
+        assert pre_login.status_code == 303
+        assert pre_login.headers["location"] == "/player/dashboard"
+        pre_dash = pre_player_client.get("/player/dashboard")
+        assert pre_dash.status_code == 200
+        assert "Pending Team Draft" in pre_dash.text
 
     # 2. Admin Create Team Step 2 filters strictly by BOTH Event AND Division (Boys vs Girls)
     csrf = _login_and_get_csrf(client)
@@ -484,6 +511,8 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
         follow_redirects=False,
     )
     assert create_resp.status_code == 303
+    assert create_resp.headers["location"].endswith("#squadDrawer")
+    assert "manage_team_id=" in create_resp.headers["location"]
 
     # Admin uploads Team Logo AFTER creating the team and verifies visibility across all views
     new_team = next(
@@ -515,17 +544,16 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
     team_logo_url = updated_team["logo_url"]
     assert (storage_mod.UPLOAD_DIR / team_logo_url.removeprefix("/uploads/")).is_file()
 
-    # Verify Admin Registered Players shows generated password for 23KP1A0501
+    # Verify Admin Registered Players shows normalized phone password (not ASH- random code) for 23KP1A0501
     players_after = client.get(f"/admin?section=players&event_id={cricket_ev['id']}&gender=boys")
-    pw_match = re.search(r"ASH-[A-Z0-9]{6}", players_after.text)
-    assert pw_match is not None
-    issued_pw = pw_match.group(0)
+    assert "9876543210" in players_after.text
+    assert re.search(r"ASH-[A-Z0-9]{6}", players_after.text) is None
 
-    # 3. Player logs in with Roll No + system-generated random password
+    # 3. Player logs in with Roll No + registered phone number after team assignment
     with TestClient(app) as player_client:
         p_login = player_client.post(
             "/player/login",
-            data={"roll_no": "23KP1A0501", "password": issued_pw},
+            data={"roll_no": "23KP1A0501", "password": "9876543210"},
             follow_redirects=False,
         )
         assert p_login.status_code == 303
@@ -745,7 +773,7 @@ def test_stats_show_team_details_and_every_player_small_profile(client: TestClie
         ("23MLT103", "Kalyan Kumar", "Wicketkeeper Batsman", (82, 45, 37)),
     ]
     photo_urls: list[str] = []
-    for roll_no, full_name, spec, color in registrations:
+    for idx, (roll_no, full_name, spec, color) in enumerate(registrations, start=1):
         resp = client.post(
             "/player/register/cricket",
             data={
@@ -754,6 +782,7 @@ def test_stats_show_team_details_and_every_player_small_profile(client: TestClie
                 "full_name": full_name,
                 "year": "B.Sc. 2nd Year",
                 "department": "B.Sc. (MLT)",
+                "phone": f"987650010{idx}",
                 "player_spec": spec,
                 "secondary_spec": "Fielding Specialist",
             },
@@ -867,189 +896,6 @@ def test_official_16_schedule_pdf_brackets_and_sub_divisions(client: TestClient)
             assert teams_by_id[by_slot[slot]["team1_id"]] == exp_t1
             assert teams_by_id[by_slot[slot]["team2_id"]] == exp_t2
 
-
-def test_developer_team_promotion_and_developers_page(client: TestClient):
-    home = client.get("/")
-    assert home.status_code == 200
-    # 2-member team promotion visible cleanly on homepage & footer
-    assert "2-Member" in home.text
-    assert "Talari Harsha Vardhan Babu" in home.text
-    assert "Medisetti Chaitanya Swamy" in home.text
-    assert "https://crackit.talariharsha.in/" in home.text
-    assert "https://www.talariharsha.in/" in home.text
-    assert "https://medisetti-chaitanya-swamy.vercel.app" in home.text
-    assert "/static/images/harsha-profile.webp" in home.text
-    assert "/static/images/chaitanya-profile.webp" in home.text
-    assert "/static/images/crackit-business-card.webp" in home.text
-    assert 'href="/developers"' in home.text
-    # Member 2 highlighted cleanly once (no duplicate footer card copy) with safe external link rel
-    assert home.text.count('class="dev-card is-featured"') == 1
-    assert home.text.count('class="dev-team-band') == 1
-    assert 'rel="noopener noreferrer"' in home.text
-
-    devs = client.get("/developers")
-    assert devs.status_code == 200
-    assert 'class="dev-team-band' not in devs.text
-    assert 'class="dev-card is-featured"' not in devs.text
-    assert "Website Creators — 2-Member Team" in devs.text
-    assert "CRACKIT AI" in devs.text
-    assert "https://crackit.talariharsha.in/" in devs.text
-    assert "/static/images/harsha-profile.webp" in devs.text
-    assert "/static/images/chaitanya-profile.webp" in devs.text
-    assert "/static/images/crackit-business-card.webp" in devs.text
-    assert "Talari Harsha Vardhan Babu" in devs.text
-    assert "Medisetti Chaitanya Swamy" in devs.text
-    assert "harshavardhantalari6@gmail.com" in devs.text
-    assert "swamys50047@gmail.com" in devs.text
-    assert "+91 8309558941" in devs.text
-    assert "+91 8978123879" in devs.text
-    assert "https://github.com/harshavardhantalari6-source" in devs.text
-    assert "https://github.com/chaithaya632" in devs.text
-    assert "Wildlife Population Intelligence System" in devs.text
-    assert "EMAILSHIELD INDIA" in devs.text
-    assert 'dev-full-card ornate-corners is-featured' in devs.text
-
-    # Confirm all static profile photos & business card asset serve 200 cleanly
-    for img_url in (
-        "/static/images/harsha-profile.webp",
-        "/static/images/chaitanya-profile.webp",
-        "/static/images/crackit-business-card.webp",
-    ):
-        img_resp = client.get(img_url)
-        assert img_resp.status_code == 200
-        assert len(img_resp.content) > 1000
-
-
-def test_simplified_admin_manage_squad_search_and_plain_stats(client: TestClient):
-    def _sample_png() -> bytes:
-        buf = io.BytesIO()
-        Image.new("RGB", (120, 120), color=(144, 39, 36)).save(buf, format="PNG")
-        return buf.getvalue()
-
-    # Register 2 Boys and 1 Girl for Cricket
-    for gender, roll, name, spec in [
-        ("boys", "23AHS101", "Karthik Reddy", "Right-Hand Batsman"),
-        ("boys", "23AHS102", "Pradeep Varma", "Right-Arm Fast/Medium Bowler"),
-        ("girls", "23MLT299", "Sneha Rao", "Batting All-Rounder"),
-    ]:
-        r = client.post(
-            "/player/register/cricket",
-            data={
-                "gender": gender,
-                "roll_no": roll,
-                "full_name": name,
-                "year": "B.Sc. 2nd Year",
-                "department": "B.Sc. (MLT)",
-                "player_spec": spec,
-            },
-            files={"photo": (f"{roll}.png", _sample_png(), "image/png")},
-        )
-        assert r.status_code == 201
-
-    csrf = _login_and_get_csrf(client)
-    events = client.get("/api/events").json()
-    cricket_ev = next(e for e in events if e["slug"] == "cricket")
-    boys_team = client.get("/api/events/cricket/bracket?division=boys").json()["teams"][0]
-    tid = boys_team["id"]
-
-    # 1. Admin opens /admin default view -> sees organized guide, plain team table, and no Extra Stats JSON
-    admin_home = client.get("/admin")
-    assert admin_home.status_code == 200
-    assert "Manage Squad" in admin_home.text
-    assert "Top Performer / Note" in admin_home.text
-    assert "Extra Stats JSON" not in admin_home.text
-
-    # 2. Manage Squad drawer shows eligible boys and excludes girls
-    drawer = client.get(
-        f"/admin?section=events&event_id={cricket_ev['id']}&division=boys&manage_team_id={tid}"
-    )
-    assert drawer.status_code == 200
-    assert f"Select Players for {boys_team['name']}" in drawer.text
-    assert "23AHS101" in drawer.text
-    assert "23AHS102" in drawer.text
-    assert "23MLT299" not in drawer.text
-
-    # Grab all registration IDs from DB for squad POST & security check
-    from app.models import PlayerRegistration
-
-    with SessionLocal() as db:
-        p1 = db.query(PlayerRegistration).filter_by(roll_no="23AHS101").one().id
-        p2 = db.query(PlayerRegistration).filter_by(roll_no="23AHS102").one().id
-        p_girl = db.query(PlayerRegistration).filter_by(roll_no="23MLT299").one().id
-
-    # CSRF check & unauthenticated check
-    assert client.post(f"/admin/teams/{tid}/squad", data={"csrf_token": "bad"}).status_code == 403
-    with TestClient(app) as anon:
-        unauth = anon.post(f"/admin/teams/{tid}/squad", data={"csrf_token": "x"}, follow_redirects=False)
-        assert unauth.status_code == 303
-
-    # 3. Draft both boys into boys_team (attempting to pass p_girl must be ignored safely)
-    save_squad = client.post(
-        f"/admin/teams/{tid}/squad",
-        data={
-            "csrf_token": csrf,
-            "captain_player_id": str(p1),
-            "vice_captain_player_id": str(p2),
-            "player_ids": [str(p1), str(p2), str(p_girl)],
-        },
-        follow_redirects=False,
-    )
-    assert save_squad.status_code == 303
-    api_team = client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]
-    rolls = [p["roll_no"] for p in api_team["players"]]
-    assert set(rolls) == {"23AHS101", "23AHS102"}
-    assert "23MLT299" not in rolls
-    assert "Karthik Reddy (23AHS101)" in api_team["captain"]
-    assert "Pradeep Varma (23AHS102)" in api_team["vice_captain"]
-
-    # 4. Uncheck Pradeep (p2) in Manage Squad -> moves Pradeep back to Waiting for Team & searchable
-    client.post(
-        f"/admin/teams/{tid}/squad",
-        data={
-            "csrf_token": csrf,
-            "captain_player_id": str(p1),
-            "vice_captain_player_id": "",
-            "player_ids": [str(p1)],
-        },
-        follow_redirects=False,
-    )
-    wait_list = client.get(f"/admin?section=players&event_id={cricket_ev['id']}&unassigned=1&q=Pradeep")
-    assert wait_list.status_code == 200
-    wait_main = wait_list.text.split("<main")[1]
-    assert "23AHS102" in wait_main
-    assert "23AHS101" not in wait_main
-
-    # 5. Plain Top Performer & Highlight inputs save cleanly without raw JSON
-    upd_plain = client.post(
-        f"/admin/teams/{tid}/update",
-        data={
-            "csrf_token": csrf,
-            "name": boys_team["name"],
-            "captain": "Karthik Reddy (23AHS101)",
-            "vice_captain": "",
-            "details": "Official batch cricket team",
-            "played": "1",
-            "won": "1",
-            "lost": "0",
-            "points": "4",
-            "use_plain_extra": "1",
-            "top_performer": "Karthik (55*)",
-            "extra_note": "NRR +1.45",
-        },
-        follow_redirects=False,
-    )
-    assert upd_plain.status_code == 303
-    extra_saved = client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]["extra"]
-    assert extra_saved["Top Performer"] == "Karthik (55*)"
-    assert extra_saved["Highlight"] == "NRR +1.45"
-
-    # 6. Fixtures tab uses clear human round names
-    fixtures = client.get(f"/admin?section=fixtures&event_id={cricket_ev['id']}")
-    assert fixtures.status_code == 200
-    assert "Quarter-Final • Match 1" in fixtures.text
-    assert "Semi-Final 1" in fixtures.text
-    assert "Grand Final" in fixtures.text
-
     # 2. Verify sub-bracket navigation tabs render cleanly on inline partial under strictly 8 Events
     assert len(client.get("/api/events").json()) == 8
     bad_partial = client.get("/partials/event/badminton?division=girls_singles")
@@ -1074,6 +920,7 @@ def test_simplified_admin_manage_squad_search_and_plain_stats(client: TestClient
             "full_name": "Rohan Chakri",
             "year": "B.Sc. 3rd Year",
             "department": "B.Sc. (MLT)",
+            "phone": "9876577700",
             "player_spec": "Doubles Specialist",
         },
         files={"photo": ("rohan.png", buf.getvalue(), "image/png")},
@@ -1095,7 +942,7 @@ def test_simplified_admin_manage_squad_search_and_plain_stats(client: TestClient
     assert assign_resp.status_code == 303
     assert "Boys Doubles" in client.get(f"/events/badminton/teams/{bd_team['id']}/stats").text
 
-    # 4. Simulate live DB upgrade from old placeholder seed (`circular-2026-12-v3`) to v4 official brackets
+    # 4. Simulate live DB upgrade from old placeholder seed (`circular-2026-12-v3`) to latest official brackets
     with SessionLocal() as db:
         set_row = db.get(SiteSetting, "catalog_version")
         if set_row:
@@ -1194,11 +1041,14 @@ def test_simplified_admin_manage_squad_search_and_plain_stats(client: TestClient
         return buf.getvalue()
 
     # Register 2 Boys and 1 Girl for Cricket
-    for gender, roll, name, spec in [
-        ("boys", "23AHS101", "Karthik Reddy", "Right-Hand Batsman"),
-        ("boys", "23AHS102", "Pradeep Varma", "Right-Arm Fast/Medium Bowler"),
-        ("girls", "23MLT299", "Sneha Rao", "Batting All-Rounder"),
-    ]:
+    for idx, (gender, roll, name, spec) in enumerate(
+        [
+            ("boys", "23AHS101", "Karthik Reddy", "Right-Hand Batsman"),
+            ("boys", "23AHS102", "Pradeep Varma", "Right-Arm Fast/Medium Bowler"),
+            ("girls", "23MLT299", "Sneha Rao", "Batting All-Rounder"),
+        ],
+        start=1,
+    ):
         r = client.post(
             "/player/register/cricket",
             data={
@@ -1207,6 +1057,7 @@ def test_simplified_admin_manage_squad_search_and_plain_stats(client: TestClient
                 "full_name": name,
                 "year": "B.Sc. 2nd Year",
                 "department": "B.Sc. (MLT)",
+                "phone": f"987650020{idx}",
                 "player_spec": spec,
             },
             files={"photo": (f"{roll}.png", _sample_png(), "image/png")},
@@ -1316,3 +1167,1565 @@ def test_simplified_admin_manage_squad_search_and_plain_stats(client: TestClient
     assert "Quarter-Final • Match 1" in fixtures.text
     assert "Semi-Final 1" in fixtures.text
     assert "Grand Final" in fixtures.text
+
+
+def _sample_png_bytes(color: tuple[int, int, int] = (144, 39, 36)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (140, 140), color=color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _register_player(
+    client: TestClient,
+    *,
+    event_slug: str = "cricket",
+    gender: str = "boys",
+    roll_no: str,
+    full_name: str,
+    year: str = "B.Sc. 2nd Year",
+    department: str = "B.Sc. (MLT)",
+    phone: str = "9876543210",
+    player_spec: str = "Right-Hand Batsman",
+    secondary_spec: str = "",
+):
+    return client.post(
+        f"/player/register/{event_slug}",
+        data={
+            "gender": gender,
+            "roll_no": roll_no,
+            "full_name": full_name,
+            "year": year,
+            "department": department,
+            "phone": phone,
+            "player_spec": player_spec,
+            "secondary_spec": secondary_spec,
+        },
+        files={"photo": (f"{roll_no}.png", _sample_png_bytes(), "image/png")},
+    )
+
+
+def test_phone_number_player_passwords_normalization_reset_and_sync(client: TestClient):
+    from app.models import PlayerAccount, PlayerRegistration, SiteSetting
+    from app.security import hash_password
+    from app.services import CIRCULAR_CATALOG_VERSION, sync_circular_catalog, sync_player_phone_passwords
+
+    # 1. Phone numbers with fewer than 10 valid digits are rejected with 400
+    for bad_phone in ("", "123456789", "abc-12345", "098765432"):
+        bad_resp = _register_player(client, roll_no="23MLT400", full_name="Short Phone", phone=bad_phone)
+        assert bad_resp.status_code == 400
+        assert "10-digit Mobile Number" in bad_resp.text
+
+    # 2. Register with formatted +91 phone -> stored normalized, immediate login ready
+    ok_resp = _register_player(
+        client,
+        roll_no="23mlt401",
+        full_name="Sandeep Kumar",
+        phone="+91 98765-43210",
+    )
+    assert ok_resp.status_code == 201
+    assert "/player/login" in ok_resp.text
+
+    with SessionLocal() as db:
+        acc = db.query(PlayerAccount).filter_by(roll_no="23MLT401").one()
+        reg_id = db.query(PlayerRegistration).filter_by(roll_no="23MLT401").one().id
+        assert acc.phone == "9876543210"
+        assert acc.issued_password == "9876543210"
+        assert acc.password_is_custom is False
+        assert bool(acc.password_hash)
+
+    # 3. Player can log in immediately (before team assignment) using raw, +91, or leading-0 phone
+    for phone_variant in ("9876543210", "+91 98765 43210", "09876543210"):
+        with TestClient(app) as p_client:
+            login_resp = p_client.post(
+                "/player/login",
+                data={"roll_no": "23mlt401", "password": phone_variant},
+                follow_redirects=False,
+            )
+            assert login_resp.status_code == 303
+            assert login_resp.headers["location"] == "/player/dashboard"
+            dash = p_client.get("/player/dashboard")
+            assert dash.status_code == 200
+            assert "Pending Team Draft" in dash.text
+
+    # 4. Player updates to custom password -> phone login stops working, Admin shows Changed by Player
+    with TestClient(app) as p_client:
+        p_client.post("/player/login", data={"roll_no": "23MLT401", "password": "9876543210"}, follow_redirects=False)
+        dash_html = p_client.get("/player/dashboard").text
+        p_csrf = re.search(r'action="/player/password"[\s\S]*?name="csrf_token"\s+value="([^"]+)"', dash_html).group(1)
+
+        # Invalid CSRF rejected, mismatched current password & short password handled cleanly
+        assert (
+            p_client.post(
+                "/player/password",
+                data={"current_password": "9876543210", "new_password": "customPass99", "csrf_token": "bad"},
+            ).status_code
+            == 403
+        )
+        wrong_cur = p_client.post(
+            "/player/password",
+            data={"current_password": "wrong", "new_password": "customPass99", "csrf_token": p_csrf},
+            follow_redirects=False,
+        )
+        assert wrong_cur.status_code == 303
+        assert "error=" in wrong_cur.headers["location"]
+
+        short_new = p_client.post(
+            "/player/password",
+            data={"current_password": "9876543210", "new_password": "12345", "csrf_token": p_csrf},
+            follow_redirects=False,
+        )
+        assert short_new.status_code == 303
+        assert "error=" in short_new.headers["location"]
+
+        ok_pw = p_client.post(
+            "/player/password",
+            data={"current_password": "9876543210", "new_password": "customPass99", "csrf_token": p_csrf},
+            follow_redirects=False,
+        )
+        assert ok_pw.status_code == 303
+        assert "msg=Password+updated+successfully" in ok_pw.headers["location"]
+
+    with TestClient(app) as p_client:
+        assert p_client.post("/player/login", data={"roll_no": "23MLT401", "password": "+91 98765 43210"}).status_code == 401
+        assert (
+            p_client.post(
+                "/player/login",
+                data={"roll_no": "23MLT401", "password": "customPass99"},
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+
+    csrf = _login_and_get_csrf(client)
+    assert "Changed by Player" in client.get("/admin?section=players&q=23MLT401").text
+
+    # 5. Admin regenerate-password works before team assignment and resets back to phone number
+    with TestClient(app) as anon:
+        assert (
+            anon.post(
+                f"/admin/players/{reg_id}/regenerate-password",
+                data={"csrf_token": "x"},
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+    assert (
+        client.post(
+            f"/admin/players/{reg_id}/regenerate-password",
+            data={"csrf_token": "tampered"},
+        ).status_code
+        == 403
+    )
+
+    reset_resp = client.post(
+        f"/admin/players/{reg_id}/regenerate-password",
+        data={"csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert reset_resp.status_code == 303
+    assert "Password+reset+to+registered+phone+number" in reset_resp.headers["location"]
+
+    with TestClient(app) as p_client:
+        assert p_client.post("/player/login", data={"roll_no": "23MLT401", "password": "customPass99"}).status_code == 401
+        assert (
+            p_client.post(
+                "/player/login",
+                data={"roll_no": "23MLT401", "password": "+91 98765 43210"},
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+
+    # 6. sync_player_phone_passwords & sync_circular_catalog upgrade legacy non-custom accounts while preserving custom ones
+    assert _register_player(client, roll_no="23MLT402", full_name="Legacy NonCustom", phone="9123456789").status_code == 201
+    assert _register_player(client, roll_no="23MLT403", full_name="Legacy Custom", phone="9876500403").status_code == 201
+
+    with SessionLocal() as db:
+        acc2 = db.query(PlayerAccount).filter_by(roll_no="23MLT402").one()
+        reg2 = db.query(PlayerRegistration).filter_by(roll_no="23MLT402").one()
+        acc2.phone = ""
+        acc2.issued_password = "ASH-LEGACY"
+        acc2.password_hash = hash_password("ASH-LEGACY")
+        acc2.password_is_custom = False
+        reg2.phone = "0919123456789"
+
+        acc3 = db.query(PlayerAccount).filter_by(roll_no="23MLT403").one()
+        acc3.password_is_custom = True
+        acc3.issued_password = ""
+        acc3.password_hash = hash_password("keepMyCustom")
+
+        ver = db.get(SiteSetting, "catalog_version")
+        if ver:
+            ver.value = "fixtures-2026-12-11-old"
+        db.commit()
+
+    with SessionLocal() as db:
+        sync_circular_catalog(db)
+        assert db.get(SiteSetting, "catalog_version").value == CIRCULAR_CATALOG_VERSION
+        acc2_after = db.query(PlayerAccount).filter_by(roll_no="23MLT402").one()
+        assert acc2_after.phone == "9123456789"
+        assert acc2_after.issued_password == "9123456789"
+        assert acc2_after.password_is_custom is False
+
+        # Direct call is idempotent and leaves custom accounts untouched
+        sync_player_phone_passwords(db)
+        acc3_after = db.query(PlayerAccount).filter_by(roll_no="23MLT403").one()
+        assert acc3_after.password_is_custom is True
+        assert acc3_after.issued_password == ""
+
+    with TestClient(app) as p_client:
+        assert (
+            p_client.post(
+                "/player/login",
+                data={"roll_no": "23MLT402", "password": "+91 91234 56789"},
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+        assert p_client.post("/player/login", data={"roll_no": "23MLT403", "password": "9876500403"}).status_code == 401
+        assert (
+            p_client.post(
+                "/player/login",
+                data={"roll_no": "23MLT403", "password": "keepMyCustom"},
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+
+    # 7. Legacy account with no phone and empty password_hash gets 403 until Admin issues fallback password
+    with SessionLocal() as db:
+        acc2 = db.query(PlayerAccount).filter_by(roll_no="23MLT402").one()
+        reg2 = db.query(PlayerRegistration).filter_by(roll_no="23MLT402").one()
+        acc2.phone = ""
+        acc2.issued_password = ""
+        acc2.password_hash = ""
+        acc2.password_is_custom = False
+        reg2.phone = ""
+        reg2_id = reg2.id
+        db.commit()
+
+    no_pw_login = client.post("/player/login", data={"roll_no": "23MLT402", "password": "any"})
+    assert no_pw_login.status_code == 403
+    assert "no login password is set yet" in no_pw_login.text
+
+    fallback_reset = client.post(
+        f"/admin/players/{reg2_id}/regenerate-password",
+        data={"csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert fallback_reset.status_code == 303
+    assert "generated+fallback+login+password" in fallback_reset.headers["location"]
+    with SessionLocal() as db:
+        acc2_fb = db.query(PlayerAccount).filter_by(roll_no="23MLT402").one()
+        assert re.fullmatch(r"ASH-[A-Z0-9]{6}", acc2_fb.issued_password) is not None
+
+
+def test_department_options_validation_and_all_allowed_values(client: TestClient):
+    import html
+    from app.services import DEPARTMENT_OPTIONS
+
+    expected_departments = [
+        "B.Sc. (MLT)",
+        "BSC-ANAESTHESIA",
+        "BSC-CARDIOLOGY",
+        "BSC-PERFUSION",
+        "BSC-NEUROLOGY",
+        "BSC-OPTHALMOLOGY",
+        "BSC-NEPHROLOGY",
+        "BSC-IMAGINE",
+        "Diploma Allied & Healthcare",
+    ]
+    assert DEPARTMENT_OPTIONS == expected_departments
+
+    reg_form = client.get("/player/register/cricket?gender=boys")
+    assert reg_form.status_code == 200
+    for dept in expected_departments:
+        assert html.escape(dept) in reg_form.text
+    assert "Radiology" not in reg_form.text
+    assert "Cardiology / Cathlab" not in reg_form.text
+
+    # Removed / unknown departments return 400
+    for bad_dept in ("Radiology", "Cardiology / Cathlab", "B.Tech CSE"):
+        bad_resp = _register_player(
+            client,
+            roll_no="23MLT600",
+            full_name="Invalid Dept",
+            department=bad_dept,
+            phone="9876500600",
+        )
+        assert bad_resp.status_code == 400
+        assert "Please select a valid Department from the list." in bad_resp.text
+
+    # All 9 allowed departments succeed
+    for idx, dept in enumerate(expected_departments, start=1):
+        ok_resp = _register_player(
+            client,
+            roll_no=f"23DPT00{idx}",
+            full_name=f"Student {idx}",
+            department=dept,
+            phone=f"987650070{idx}",
+        )
+        assert ok_resp.status_code == 201
+        assert html.escape(dept) in ok_resp.text
+
+
+def test_scrolling_marquee_crud_xss_escaping_and_ai_enhance_ticker(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    import httpx
+    import app.config as cfg
+
+    # 1. Homepage renders default scrolling marquee
+    home_default = client.get("/")
+    assert home_default.status_code == 200
+    assert 'class="epic-ticker"' in home_default.text
+    assert "LIVE" in home_default.text
+    assert "ASHTA ARENAS" in home_default.text
+
+    # 2. Auth and CSRF enforcement on /admin/marquee/update
+    with TestClient(app) as anon:
+        anon_resp = anon.post(
+            "/admin/marquee/update",
+            data={"ticker_badge_1": "ALERT", "ticker_text_1": "Unauthorized"},
+            follow_redirects=False,
+        )
+        assert anon_resp.status_code == 303
+        assert anon_resp.headers["location"] == "/admin/login"
+
+    csrf = _login_and_get_csrf(client)
+    assert (
+        client.post(
+            "/admin/marquee/update",
+            data={"ticker_badge_1": "ALERT", "ticker_text_1": "Bad CSRF", "csrf_token": "tampered"},
+        ).status_code
+        == 403
+    )
+
+    # 3. Update marquee: normalizes multiline whitespace, truncates 40/280, routes next_section safely
+    long_badge = "B" * 60
+    long_text = "T" * 320
+    upd_tabs = client.post(
+        "/admin/marquee/update",
+        data={
+            "ticker_badge_1": "  FINALS\nDAY  ",
+            "ticker_text_1": "Line one\r\nLine two",
+            "ticker_badge_2": long_badge,
+            "ticker_text_2": long_text,
+            "next_section": "tabs",
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert upd_tabs.status_code == 303
+    assert upd_tabs.headers["location"] == "/admin?section=tabs&msg=Scrolling+marquee+updated"
+
+    home_updated = client.get("/")
+    assert home_updated.status_code == 200
+    assert "FINALS DAY" in home_updated.text
+    assert "Line one Line two" in home_updated.text
+    assert "B" * 40 in home_updated.text
+    assert "B" * 41 not in home_updated.text
+    assert "T" * 280 in home_updated.text
+    assert "T" * 281 not in home_updated.text
+
+    slides_admin = client.get("/admin?section=slides")
+    assert slides_admin.status_code == 200
+    assert 'id="marqueeEditor"' in slides_admin.text
+    assert "FINALS DAY" in slides_admin.text
+    assert "Line one Line two" in slides_admin.text
+    assert slides_admin.text.count('data-ai-mode="ticker"') == 2
+
+    # Untrusted next_section falls back to slides
+    upd_fallback = client.post(
+        "/admin/marquee/update",
+        data={
+            "ticker_badge_1": "<script>alert('xss')</script>",
+            "ticker_text_1": '<img src=x onerror=alert(1)>',
+            "ticker_badge_2": "",
+            "ticker_text_2": "",
+            "next_section": "evil",
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert upd_fallback.status_code == 303
+    assert upd_fallback.headers["location"] == "/admin?section=slides&msg=Scrolling+marquee+updated"
+
+    # 4. XSS payloads are auto-escaped in .epic-ticker
+    home_xss = client.get("/")
+    assert home_xss.status_code == 200
+    assert "<script>alert('xss')</script>" not in home_xss.text
+    assert '<img src=x onerror=alert(1)>' not in home_xss.text
+    assert "&lt;script&gt;alert" in home_xss.text
+    assert "&lt;img src=x onerror=alert(1)&gt;" in home_xss.text
+
+    # 5. Clearing both announcement texts hides the ticker cleanly
+    client.post(
+        "/admin/marquee/update",
+        data={
+            "ticker_badge_1": "LIVE",
+            "ticker_text_1": "",
+            "ticker_badge_2": "ASHTA",
+            "ticker_text_2": "",
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert 'class="epic-ticker"' not in client.get("/").text
+
+    # 6. AI Enhance mode="ticker" rejects blank draft and returns single-line headline
+    empty_ticker = client.post(
+        "/admin/tabs/ai-enhance",
+        json={"title": "LIVE", "content": "   ", "mode": "ticker", "csrf_token": csrf},
+        headers={"Accept": "application/json"},
+    )
+    assert empty_ticker.status_code == 400
+    assert "draft announcement text" in empty_ticker.json()["detail"]
+
+    captured_calls: list[dict] = []
+
+    class _TickerAiResp:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "Finals begin at 8:30 AM.\nAll teams report with college ID cards!"}
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    async def _fake_gemini_post(self, url, headers=None, json=None, **kwargs):
+        captured_calls.append({"url": url, "json": json or {}})
+        return _TickerAiResp()
+
+    monkeypatch.setattr(cfg, "GEMINI_API_KEY", "test-ticker-key")
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_gemini_post)
+
+    ai_resp = client.post(
+        "/admin/tabs/ai-enhance",
+        json={
+            "title": "LIVE",
+            "content": "finals start 8.30 am all team come id card",
+            "mode": "ticker",
+            "csrf_token": csrf,
+        },
+        headers={"Accept": "application/json"},
+    )
+    assert ai_resp.status_code == 200
+    enhanced = ai_resp.json()["enhanced_content"]
+    assert "\n" not in enhanced
+    assert "\r" not in enhanced
+    assert enhanced == "Finals begin at 8:30 AM. All teams report with college ID cards!"
+    sent_json = captured_calls[0]["json"]
+    assert "single continuous line" in sent_json["system_instruction"]["parts"][0]["text"]
+    assert "Marquee Badge: LIVE" in sent_json["contents"][0]["parts"][0]["text"]
+
+
+def test_team_create_squad_drawer_redirect_and_players_cvc_filter_preservation(client: TestClient):
+    from app.models import PlayerRegistration
+
+    for idx, (roll, name, spec) in enumerate(
+        [
+            ("23MLT501", "Akhil Rao", "Right-Hand Batsman"),
+            ("23MLT502", "Bhargav Sai", "Left-Arm Fast Bowler"),
+            ("23MLT503", "Charan Teja", "Wicket-Keeper Batsman"),
+            ("23MLT504", "Deepak Varma", "Batting All-Rounder"),
+        ],
+        start=1,
+    ):
+        r = _register_player(
+            client,
+            roll_no=roll,
+            full_name=name,
+            department="BSC-NEUROLOGY",
+            phone=f"987650050{idx}",
+            player_spec=spec,
+        )
+        assert r.status_code == 201
+
+    with SessionLocal() as db:
+        regs = {
+            r.roll_no: r.id
+            for r in db.query(PlayerRegistration)
+            .filter(PlayerRegistration.roll_no.in_(["23MLT501", "23MLT502", "23MLT503", "23MLT504"]))
+            .all()
+        }
+
+    csrf = _login_and_get_csrf(client)
+    cricket_ev = next(e for e in client.get("/api/events").json() if e["slug"] == "cricket")
+    boys_teams = client.get("/api/events/cricket/bracket?division=boys").json()["teams"]
+    drop_id = boys_teams[-1]["id"]
+    replace_candidate_id = boys_teams[-2]["id"]
+    client.post(f"/admin/teams/{drop_id}/delete", data={"csrf_token": csrf}, follow_redirects=False)
+
+    # 1. Creating a team redirects directly to #squadDrawer with C/VC and squad drafted
+    create_resp = client.post(
+        f"/admin/events/{cricket_ev['id']}/teams/create",
+        data={
+            "division": "boys",
+            "name": "Neuro Strikers XI",
+            "details": "Drafted squad",
+            "captain_player_id": str(regs["23MLT501"]),
+            "vice_captain_player_id": str(regs["23MLT502"]),
+            "player_ids": [str(regs["23MLT503"])],
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert create_resp.status_code == 303
+    loc = create_resp.headers["location"]
+    new_team = next(
+        t for t in client.get("/api/events/cricket/bracket?division=boys").json()["teams"] if t["name"] == "Neuro Strikers XI"
+    )
+    tid = new_team["id"]
+    assert loc.startswith(f"/admin?section=events&event_id={cricket_ev['id']}&division=boys&manage_team_id={tid}&msg=")
+    assert loc.endswith("#squadDrawer")
+
+    drawer_page = client.get(loc)
+    assert drawer_page.status_code == 200
+    assert 'id="squadDrawer"' in drawer_page.text
+    assert "Select Players for Neuro Strikers XI" in drawer_page.text
+
+    stats_after_create = client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]
+    assert {p["roll_no"] for p in stats_after_create["players"]} == {"23MLT501", "23MLT502", "23MLT503"}
+    assert stats_after_create["captain"] == "Akhil Rao (23MLT501)"
+    assert stats_after_create["vice_captain"] == "Bhargav Sai (23MLT502)"
+
+    # 2. When 8/8 slots are full, creation requires replace_team_id and redirects to replacement #squadDrawer
+    blocked_create = client.post(
+        f"/admin/events/{cricket_ev['id']}/teams/create",
+        data={"division": "boys", "name": "Overflow XI", "csrf_token": csrf},
+    )
+    assert blocked_create.status_code == 400
+
+    replaced_create = client.post(
+        f"/admin/events/{cricket_ev['id']}/teams/create",
+        data={
+            "division": "boys",
+            "name": "Perfusion XI",
+            "replace_team_id": str(replace_candidate_id),
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert replaced_create.status_code == 303
+    assert replaced_create.headers["location"].endswith("#squadDrawer")
+
+    # 3. 1. Players view exposes filter hidden inputs and direct team_role buttons (player/captain/vice_captain)
+    players_filtered = client.get(
+        f"/admin?section=players&event_id={cricket_ev['id']}&gender=boys&unassigned=1&q=23MLT504"
+    )
+    assert players_filtered.status_code == 200
+    assert '<input type="hidden" name="filter_unassigned" value="1" />' in players_filtered.text
+    assert '<input type="hidden" name="filter_q" value="23MLT504" />' in players_filtered.text
+    assert 'name="team_role" value="player"' in players_filtered.text
+    assert 'name="team_role" value="captain"' in players_filtered.text
+    assert 'name="team_role" value="vice_captain"' in players_filtered.text
+
+    # Assign 23MLT504 directly as Captain -> preserves filter params and replaces prior Captain
+    assign_cap = client.post(
+        f"/admin/players/{regs['23MLT504']}/assign",
+        data={
+            "team_id": str(tid),
+            "team_role": "captain",
+            "filter_event_id": str(cricket_ev["id"]),
+            "filter_gender": "boys",
+            "filter_unassigned": "1",
+            "filter_q": "23MLT50",
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert assign_cap.status_code == 303
+    cap_loc = assign_cap.headers["location"]
+    assert f"section=players&event_id={cricket_ev['id']}&gender=boys&unassigned=1&q=23MLT50" in cap_loc
+
+    # Assign 23MLT503 directly as Vice-Captain -> replaces prior Vice-Captain
+    assign_vc = client.post(
+        f"/admin/players/{regs['23MLT503']}/assign",
+        data={
+            "team_id": str(tid),
+            "team_role": "vice_captain",
+            "filter_event_id": str(cricket_ev["id"]),
+            "filter_gender": "boys",
+            "filter_unassigned": "1",
+            "filter_q": "23MLT50",
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert assign_vc.status_code == 303
+
+    team_after_roles = client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]
+    role_by_roll = {p["roll_no"]: p["team_role"] for p in team_after_roles["players"]}
+    assert role_by_roll == {
+        "23MLT504": "captain",
+        "23MLT503": "vice_captain",
+        "23MLT501": "player",
+        "23MLT502": "player",
+    }
+    assert team_after_roles["captain"] == "Deepak Varma (23MLT504)"
+    assert team_after_roles["vice_captain"] == "Charan Teja (23MLT503)"
+
+    # Unassign Vice-Captain via 1. Players -> preserves filters & clears vice_captain
+    unassign_vc = client.post(
+        f"/admin/players/{regs['23MLT503']}/assign",
+        data={
+            "team_id": "",
+            "team_role": "player",
+            "filter_event_id": str(cricket_ev["id"]),
+            "filter_gender": "boys",
+            "filter_unassigned": "1",
+            "filter_q": "23MLT50",
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert unassign_vc.status_code == 303
+    assert "unassigned=1&q=23MLT50" in unassign_vc.headers["location"]
+    team_after_unassign = client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]
+    assert team_after_unassign["vice_captain"] == ""
+
+
+def test_admin_finance_total_budget_modification_and_consistency(client: TestClient):
+    initial = client.get("/api/finance").json()
+    assert initial["total_budget"] == pytest.approx(650000.0)
+    assert initial["total_spent"] == pytest.approx(255500.0)
+    assert initial["balance"] == pytest.approx(394500.0)
+
+    # 1. Auth and CSRF checks
+    with TestClient(app) as anon:
+        anon_resp = anon.post("/admin/finance/budget", data={"total_budget": "700000"}, follow_redirects=False)
+        assert anon_resp.status_code == 303
+        assert anon_resp.headers["location"] == "/admin/login"
+
+    csrf = _login_and_get_csrf(client)
+    assert (
+        client.post(
+            "/admin/finance/budget",
+            data={"total_budget": "700000", "csrf_token": "tampered"},
+        ).status_code
+        == 403
+    )
+
+    # 2. Reject negative, NaN, and Inf values with 400 without mutating DB
+    for invalid_budget in ("-1", "-0.01", "nan", "inf", "-inf"):
+        bad = client.post(
+            "/admin/finance/budget",
+            data={"total_budget": invalid_budget, "csrf_token": csrf},
+        )
+        assert bad.status_code == 400
+    assert client.get("/api/finance").json()["total_budget"] == pytest.approx(650000.0)
+
+    # 3. Increase Total Budget (650k -> 800k) and verify consistency across API, /, /finance, and /admin
+    up_resp = client.post(
+        "/admin/finance/budget",
+        data={"total_budget": "800000", "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert up_resp.status_code == 303
+    assert up_resp.headers["location"].startswith("/admin?section=finance&msg=")
+
+    fin_up = client.get("/api/finance").json()
+    assert fin_up["total_budget"] == pytest.approx(800000.0)
+    assert fin_up["balance"] == pytest.approx(544500.0)
+    assert sum(e["amount"] for e in fin_up["expenses"] if e["entry_type"] == "budget") == pytest.approx(800000.0)
+
+    home_up = client.get("/").text
+    assert "₹ 800,000" in home_up
+    assert "₹ 544,500" in home_up
+    pub_fin_up = client.get("/finance").text
+    assert "₹ 800,000.00" in pub_fin_up
+    assert "₹ 544,500.00" in pub_fin_up
+    adm_fin_up = client.get("/admin?section=finance").text
+    assert "₹ 800,000.00" in adm_fin_up
+    assert 'value="800000.00"' in adm_fin_up
+
+    # 4. Decrease Total Budget below secondary budget entry (120k < 150k) -> consolidates cleanly
+    down_resp = client.post(
+        "/admin/finance/budget",
+        data={"total_budget": "120000", "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert down_resp.status_code == 303
+
+    fin_down = client.get("/api/finance").json()
+    assert fin_down["total_budget"] == pytest.approx(120000.0)
+    assert fin_down["balance"] == pytest.approx(-135500.0)
+    budget_rows = [e for e in fin_down["expenses"] if e["entry_type"] == "budget"]
+    assert len(budget_rows) == 1
+    assert budget_rows[0]["title"] == "Total Sanctioned Festival Budget"
+    assert budget_rows[0]["amount"] == pytest.approx(120000.0)
+
+    home_down = client.get("/").text
+    assert "₹ 120,000" in home_down
+    assert "₹ -135,500" in home_down
+    pub_fin_down = client.get("/finance").text
+    assert "₹ 120,000.00" in pub_fin_down
+    assert "₹ -135,500.00" in pub_fin_down
+
+    # 5. Zero budget edge case + recreation after deleting all budget rows
+    zero_resp = client.post(
+        "/admin/finance/budget",
+        data={"total_budget": "0", "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert zero_resp.status_code == 303
+    assert client.get("/api/finance").json()["total_budget"] == pytest.approx(0.0)
+    assert client.get("/api/finance").json()["balance"] == pytest.approx(-255500.0)
+
+    for b_entry in [e for e in client.get("/api/finance").json()["expenses"] if e["entry_type"] == "budget"]:
+        del_b = client.post(
+            f"/admin/finance/{b_entry['id']}/delete",
+            data={"csrf_token": csrf},
+            follow_redirects=False,
+        )
+        assert del_b.status_code == 303
+
+    recreate_resp = client.post(
+        "/admin/finance/budget",
+        data={"total_budget": "300000.25", "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert recreate_resp.status_code == 303
+    fin_recreated = client.get("/api/finance").json()
+    assert fin_recreated["total_budget"] == pytest.approx(300000.25)
+    assert fin_recreated["balance"] == pytest.approx(44500.25)
+    assert "₹ 300,000.25" in client.get("/finance").text
+
+
+def test_multi_event_account_takeover_and_phone_validation(client: TestClient):
+    from app.models import PlayerAccount, PlayerRegistration
+    from app.security import verify_password
+
+    # 1. Weak/dummy phones rejected with 400 and no account created
+    for bad_phone in (
+        "0000000000",
+        "1111111111",
+        "1234567890",
+        "0123456789",
+        "abc9876543210",
+        "9" * 16,
+        "9876543210123456",
+    ):
+        bad_resp = _register_player(
+            client,
+            roll_no="23SEC000",
+            full_name="Weak Phone Test",
+            phone=bad_phone,
+        )
+        assert bad_resp.status_code == 400
+        assert "10-digit Mobile Number" in bad_resp.text
+    with SessionLocal() as db:
+        assert db.query(PlayerAccount).filter_by(roll_no="23SEC000").first() is None
+
+    # 2. Invalid year and invalid player_spec rejected with 400
+    bad_year = _register_player(
+        client,
+        roll_no="23SEC000",
+        full_name="Bad Year Test",
+        year="B.Sc. 9th Year",
+        phone="9876509000",
+    )
+    assert bad_year.status_code == 400
+    assert "valid Academic Year" in bad_year.text
+
+    for event_slug, bad_spec in (
+        ("cricket", "Cyber Security Lead"),
+        ("kabaddi", "Right-Hand Batsman"),
+    ):
+        bad_spec_resp = _register_player(
+            client,
+            event_slug=event_slug,
+            roll_no="23SEC000",
+            full_name="Bad Spec Test",
+            phone="9876509000",
+            player_spec=bad_spec,
+        )
+        assert bad_spec_resp.status_code == 400
+        assert "valid Event Specification" in bad_spec_resp.text
+
+    # 3. Victim registers for Cricket (Boys)
+    victim_reg = _register_player(
+        client,
+        event_slug="cricket",
+        roll_no="23SEC101",
+        full_name="Anil Kumar",
+        phone="9876543210",
+        player_spec="Right-Hand Batsman",
+    )
+    assert victim_reg.status_code == 201
+
+    # 4. Unauthenticated 2nd-event registration with DIFFERENT phone -> 403 & no overwrite
+    with TestClient(app) as attacker:
+        takeover_resp = _register_player(
+            attacker,
+            event_slug="kabaddi",
+            roll_no="23SEC101",
+            full_name="Attacker Overwrite",
+            phone="9111122222",
+            player_spec="Raider (Right/Left)",
+        )
+        assert takeover_resp.status_code == 403
+        assert "exact mobile number" in takeover_resp.text
+
+    with SessionLocal() as db:
+        acc = db.query(PlayerAccount).filter_by(roll_no="23SEC101").one()
+        regs = db.query(PlayerRegistration).filter_by(roll_no="23SEC101").all()
+        assert len(regs) == 1
+        assert acc.phone == "9876543210"
+        assert acc.full_name == "Anil Kumar"
+        assert acc.issued_password == "9876543210"
+        assert acc.password_is_custom is False
+        assert verify_password(acc.password_hash, "9876543210") is True
+        assert verify_password(acc.password_hash, "9111122222") is False
+
+    assert client.post("/player/login", data={"roll_no": "23SEC101", "password": "9111122222"}).status_code == 401
+
+    # 5. Unauthenticated 2nd-event registration with SAME registered phone -> 201
+    with TestClient(app) as same_phone_client:
+        second_resp = _register_player(
+            same_phone_client,
+            event_slug="kabaddi",
+            roll_no="23SEC101",
+            full_name="Anil Alias",
+            phone="+91 98765 43210",
+            player_spec="Raider (Right/Left)",
+        )
+        assert second_resp.status_code == 201
+
+    with SessionLocal() as db:
+        acc = db.query(PlayerAccount).filter_by(roll_no="23SEC101").one()
+        regs = db.query(PlayerRegistration).filter_by(roll_no="23SEC101").all()
+        assert len(regs) == 2
+        assert acc.full_name == "Anil Kumar"
+
+    # 6. Victim sets custom password -> password_is_custom=True
+    with TestClient(app) as victim_client:
+        assert (
+            victim_client.post(
+                "/player/login",
+                data={"roll_no": "23SEC101", "password": "9876543210"},
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+        dash_html = victim_client.get("/player/dashboard").text
+        p_csrf = re.search(
+            r'action="/player/password"[\s\S]*?name="csrf_token"\s+value="([^"]+)"',
+            dash_html,
+        ).group(1)
+        pw_upd = victim_client.post(
+            "/player/password",
+            data={
+                "current_password": "9876543210",
+                "new_password": "CustomVault#99",
+                "csrf_token": p_csrf,
+            },
+            follow_redirects=False,
+        )
+        assert pw_upd.status_code == 303
+        assert "msg=Password+updated+successfully" in pw_upd.headers["location"]
+
+    # 7. Once password_is_custom=True, unauthenticated registration returns 403 EVEN with exact phone
+    with TestClient(app) as unauth_client:
+        blocked_custom = _register_player(
+            unauth_client,
+            event_slug="volleyball",
+            roll_no="23SEC101",
+            full_name="Anil Kumar",
+            phone="9876543210",
+            player_spec="Setter",
+        )
+        assert blocked_custom.status_code == 403
+        assert "custom password set" in blocked_custom.text
+
+    with SessionLocal() as db:
+        assert db.query(PlayerRegistration).filter_by(roll_no="23SEC101").count() == 2
+
+    # 8. Authenticated via /player/login succeeds (201) and keeps custom password intact
+    with TestClient(app) as authed_client:
+        login_custom = authed_client.post(
+            "/player/login",
+            data={"roll_no": "23SEC101", "password": "CustomVault#99"},
+            follow_redirects=False,
+        )
+        assert login_custom.status_code == 303
+        authed_reg = _register_player(
+            authed_client,
+            event_slug="volleyball",
+            roll_no="23SEC101",
+            full_name="Anil Kumar",
+            phone="9876543210",
+            player_spec="Setter",
+        )
+        assert authed_reg.status_code == 201
+
+    with SessionLocal() as db:
+        acc = db.query(PlayerAccount).filter_by(roll_no="23SEC101").one()
+        assert db.query(PlayerRegistration).filter_by(roll_no="23SEC101").count() == 3
+        assert acc.password_is_custom is True
+        assert verify_password(acc.password_hash, "CustomVault#99") is True
+
+
+def test_password_limits_corrupt_hashes_and_session_invalidation(client: TestClient):
+    from app.models import PlayerAccount, PlayerRegistration
+    from app.security import hash_password, verify_password
+
+    # 1. Unit checks: >128 char cap & empty/corrupt hashes never raise
+    valid_hash = hash_password("GoodPass123")
+    assert verify_password("", "GoodPass123") is False
+    assert verify_password("not-an-argon2-hash", "GoodPass123") is False
+    assert verify_password("$argon2id$v=19$m=65536,t=3,p=4$corrupt$corrupt", "GoodPass123") is False
+    assert verify_password(valid_hash, "A" * 129) is False
+    with pytest.raises(ValueError):
+        hash_password("")
+    with pytest.raises(ValueError):
+        hash_password("A" * 129)
+
+    # 2. Admin & Player login reject >128 char passwords cleanly with 401 (no 500)
+    assert (
+        client.post(
+            "/admin/login",
+            data={"username": ADMIN_USERNAME, "password": "A" * 129},
+        ).status_code
+        == 401
+    )
+
+    assert (
+        _register_player(
+            client,
+            roll_no="23SESS01",
+            full_name="Session Guard Player",
+            phone="9876502201",
+        ).status_code
+        == 201
+    )
+    with SessionLocal() as db:
+        reg_id = db.query(PlayerRegistration).filter_by(roll_no="23SESS01").one().id
+
+    assert (
+        client.post(
+            "/player/login",
+            data={"roll_no": "23SESS01", "password": "A" * 129},
+        ).status_code
+        == 401
+    )
+
+    # 3. Two simultaneous player sessions; updating password keeps updater working & invalidates older cookie
+    with TestClient(app) as p_client_1, TestClient(app) as p_client_2:
+        assert (
+            p_client_1.post(
+                "/player/login",
+                data={"roll_no": "23SESS01", "password": "9876502201"},
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+        assert (
+            p_client_2.post(
+                "/player/login",
+                data={"roll_no": "23SESS01", "password": "9876502201"},
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+        assert p_client_1.get("/player/dashboard").status_code == 200
+        assert p_client_2.get("/player/dashboard").status_code == 200
+
+        dash_1 = p_client_1.get("/player/dashboard").text
+        csrf_1 = re.search(
+            r'action="/player/password"[\s\S]*?name="csrf_token"\s+value="([^"]+)"',
+            dash_1,
+        ).group(1)
+
+        # >128 char current/new password rejected cleanly with 303 error redirect (no 500)
+        too_long_cur = p_client_1.post(
+            "/player/password",
+            data={"current_password": "A" * 129, "new_password": "ValidPass12", "csrf_token": csrf_1},
+            follow_redirects=False,
+        )
+        assert too_long_cur.status_code == 303
+        assert "error=" in too_long_cur.headers["location"]
+
+        too_long_new = p_client_1.post(
+            "/player/password",
+            data={"current_password": "9876502201", "new_password": "A" * 129, "csrf_token": csrf_1},
+            follow_redirects=False,
+        )
+        assert too_long_new.status_code == 303
+        assert "error=" in too_long_new.headers["location"]
+
+        # Valid password update re-issues updater's session cookie & invalidates p_client_2's older cookie
+        upd_resp = p_client_1.post(
+            "/player/password",
+            data={"current_password": "9876502201", "new_password": "StrongPass!2026", "csrf_token": csrf_1},
+            follow_redirects=False,
+        )
+        assert upd_resp.status_code == 303
+        assert "msg=Password+updated+successfully" in upd_resp.headers["location"]
+        assert "ashtayodh_player_session" in upd_resp.cookies
+
+        assert p_client_1.get("/player/dashboard").status_code == 200
+
+        stale_dash = p_client_2.get("/player/dashboard", follow_redirects=False)
+        assert stale_dash.status_code == 303
+        assert stale_dash.headers["location"] == "/player/login"
+
+        stale_post = p_client_2.post(
+            "/player/password",
+            data={"current_password": "9876502201", "new_password": "AnotherPass1", "csrf_token": "x"},
+            follow_redirects=False,
+        )
+        assert stale_post.status_code == 303
+        assert stale_post.headers["location"] == "/player/login"
+
+        # 4. Admin Reset to Phone invalidates active custom-password player session cookies
+        with TestClient(app) as p_client_3:
+            assert (
+                p_client_3.post(
+                    "/player/login",
+                    data={"roll_no": "23SESS01", "password": "StrongPass!2026"},
+                    follow_redirects=False,
+                ).status_code
+                == 303
+            )
+            assert p_client_3.get("/player/dashboard").status_code == 200
+
+            admin_csrf = _login_and_get_csrf(client)
+            reset_resp = client.post(
+                f"/admin/players/{reg_id}/regenerate-password",
+                data={"csrf_token": admin_csrf},
+                follow_redirects=False,
+            )
+            assert reset_resp.status_code == 303
+
+            for active_client in (p_client_1, p_client_3):
+                invalidated = active_client.get("/player/dashboard", follow_redirects=False)
+                assert invalidated.status_code == 303
+                assert invalidated.headers["location"] == "/player/login"
+
+    # 5. Even phone -> phone Reset re-salts password_hash and invalidates prior session cookie
+    with TestClient(app) as p_client_4:
+        assert (
+            p_client_4.post(
+                "/player/login",
+                data={"roll_no": "23SESS01", "password": "9876502201"},
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+        assert p_client_4.get("/player/dashboard").status_code == 200
+        assert (
+            client.post(
+                f"/admin/players/{reg_id}/regenerate-password",
+                data={"csrf_token": admin_csrf},
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+        after_resalt = p_client_4.get("/player/dashboard", follow_redirects=False)
+        assert after_resalt.status_code == 303
+        assert after_resalt.headers["location"] == "/player/login"
+
+    # 6. Corrupt / empty password_hash in DB never raises 500 on login
+    with SessionLocal() as db:
+        acc = db.query(PlayerAccount).filter_by(roll_no="23SESS01").one()
+        acc.password_hash = "corrupt-not-argon2"
+        db.commit()
+    assert client.post("/player/login", data={"roll_no": "23SESS01", "password": "9876502201"}).status_code == 401
+
+    with SessionLocal() as db:
+        acc = db.query(PlayerAccount).filter_by(roll_no="23SESS01").one()
+        acc.password_hash = ""
+        db.commit()
+    assert client.post("/player/login", data={"roll_no": "23SESS01", "password": "9876502201"}).status_code == 403
+
+
+def test_rate_limiter_spoofed_ip_and_account_throttling(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    from starlette.requests import Request
+    from app.security import get_client_ip
+
+    # 1. get_client_ip ignores spoofed X-Forwarded-For and ignores x-vercel-forwarded-for unless IS_VERCEL=True
+    def _make_request(headers: list[tuple[bytes, bytes]], client_host: str | None) -> Request:
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/player/login",
+            "headers": headers,
+        }
+        if client_host is not None:
+            scope["client"] = (client_host, 12345)
+        return Request(scope)
+
+    req_spoof = _make_request([(b"x-forwarded-for", b"1.2.3.4")], "198.51.100.42")
+    assert get_client_ip(req_spoof) == "198.51.100.42"
+
+    req_vercel = _make_request(
+        [
+            (b"x-forwarded-for", b"1.2.3.4"),
+            (b"x-vercel-forwarded-for", b"203.0.113.7, 10.0.0.1"),
+        ],
+        "198.51.100.42",
+    )
+    monkeypatch.setattr("app.security.IS_VERCEL", False)
+    assert get_client_ip(req_vercel) == "198.51.100.42"
+    monkeypatch.setattr("app.security.IS_VERCEL", True)
+    assert get_client_ip(req_vercel) == "203.0.113.7"
+    assert get_client_ip(_make_request([], None)) == "unknown"
+
+    # 2. End-to-end: rotating spoofed X-Forwarded-For does NOT bypass login_rate_limiter (12 attempts/IP)
+    assert _register_player(client, roll_no="23RAT001", full_name="Rate One", phone="9876503101").status_code == 201
+    for i in range(12):
+        r = client.post(
+            "/player/login",
+            data={"roll_no": "23RAT001", "password": "wrong-password"},
+            headers={"X-Forwarded-For": f"10.0.0.{i + 1}"},
+        )
+        assert r.status_code == 401
+    throttled_spoof = client.post(
+        "/player/login",
+        data={"roll_no": "23RAT001", "password": "wrong-password"},
+        headers={"X-Forwarded-For": "10.0.0.99"},
+    )
+    assert throttled_spoof.status_code == 429
+
+    # 3. Distributed brute-force across 15 distinct x-vercel-forwarded-for IPs triggers account_login_rate_limiter (429)
+    assert _register_player(client, roll_no="23RAT002", full_name="Rate Two", phone="9876503102").status_code == 201
+    for i in range(15):
+        r = client.post(
+            "/player/login",
+            data={"roll_no": "23RAT002", "password": "wrong-password"},
+            headers={"x-vercel-forwarded-for": f"203.0.113.{i + 1}"},
+        )
+        assert r.status_code == 401
+    throttled_distributed = client.post(
+        "/player/login",
+        data={"roll_no": "23RAT002", "password": "9876503102"},
+        headers={"x-vercel-forwarded-for": "203.0.113.16"},
+    )
+    assert throttled_distributed.status_code == 429
+
+    # 4. Distributed wrong-phone guessing on 2nd-event registration also triggers 429 after 15 attempts
+    assert _register_player(client, roll_no="23RAT003", full_name="Rate Three", phone="9876503103").status_code == 201
+    for i in range(15):
+        r = client.post(
+            "/player/register/kabaddi",
+            data={
+                "gender": "boys",
+                "roll_no": "23RAT003",
+                "full_name": "Rate Three",
+                "year": "B.Sc. 2nd Year",
+                "department": "B.Sc. (MLT)",
+                "phone": f"91111000{i:02d}",
+                "player_spec": "Raider (Right/Left)",
+            },
+            files={"photo": ("23RAT003.png", _sample_png_bytes(), "image/png")},
+            headers={"x-vercel-forwarded-for": f"198.51.100.{i + 1}"},
+        )
+        assert r.status_code == 403
+    throttled_reg = client.post(
+        "/player/register/kabaddi",
+        data={
+            "gender": "boys",
+            "roll_no": "23RAT003",
+            "full_name": "Rate Three",
+            "year": "B.Sc. 2nd Year",
+            "department": "B.Sc. (MLT)",
+            "phone": "9876503103",
+            "player_spec": "Raider (Right/Left)",
+        },
+        files={"photo": ("23RAT003.png", _sample_png_bytes(), "image/png")},
+        headers={"x-vercel-forwarded-for": "198.51.100.16"},
+    )
+    assert throttled_reg.status_code == 429
+
+
+def test_sync_team_leadership_captain_clear_and_manual_fallback_preservation(client: TestClient):
+    from app.models import PlayerRegistration, Team
+
+    for idx, (roll, name) in enumerate(
+        [
+            ("23CAP101", "Captain Alpha"),
+            ("23CAP102", "Captain Beta"),
+            ("23CAP103", "Squad Gamma"),
+        ],
+        start=1,
+    ):
+        assert (
+            _register_player(
+                client,
+                roll_no=roll,
+                full_name=name,
+                phone=f"987650410{idx}",
+            ).status_code
+            == 201
+        )
+
+    with SessionLocal() as db:
+        reg_ids = {
+            r.roll_no: r.id
+            for r in db.query(PlayerRegistration)
+            .filter(PlayerRegistration.roll_no.in_(["23CAP101", "23CAP102", "23CAP103"]))
+            .all()
+        }
+
+    csrf = _login_and_get_csrf(client)
+    cricket_ev = next(e for e in client.get("/api/events").json() if e["slug"] == "cricket")
+    boys_teams = client.get("/api/events/cricket/bracket?division=boys").json()["teams"]
+    client.post(f"/admin/teams/{boys_teams[-1]['id']}/delete", data={"csrf_token": csrf}, follow_redirects=False)
+
+    # Create team with manual fallback captain/vice_captain labels and no drafted captain
+    create_resp = client.post(
+        f"/admin/events/{cricket_ev['id']}/teams/create",
+        data={
+            "division": "boys",
+            "name": "Leadership Check XI",
+            "captain": "Coach Manual",
+            "vice_captain": "Mentor Manual",
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert create_resp.status_code == 303
+    tid = next(
+        t["id"]
+        for t in client.get("/api/events/cricket/bracket?division=boys").json()["teams"]
+        if t["name"] == "Leadership Check XI"
+    )
+
+    # 1. Assigning & unassigning a regular player preserves manual fallback labels
+    assert (
+        client.post(
+            f"/admin/players/{reg_ids['23CAP103']}/assign",
+            data={"team_id": str(tid), "team_role": "player", "csrf_token": csrf},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    stats_manual = client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]
+    assert stats_manual["captain"] == "Coach Manual"
+    assert stats_manual["vice_captain"] == "Mentor Manual"
+
+    assert (
+        client.post(
+            f"/admin/players/{reg_ids['23CAP103']}/assign",
+            data={"team_id": "", "team_role": "player", "csrf_token": csrf},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    stats_manual_after = client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]
+    assert stats_manual_after["captain"] == "Coach Manual"
+    assert stats_manual_after["vice_captain"] == "Mentor Manual"
+
+    # 2. Assigning Player A as Captain and then unassigning (team_id="") clears team.captain to ""
+    assert (
+        client.post(
+            f"/admin/players/{reg_ids['23CAP101']}/assign",
+            data={"team_id": str(tid), "team_role": "captain", "csrf_token": csrf},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    assert (
+        client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]["captain"]
+        == "Captain Alpha (23CAP101)"
+    )
+
+    assert (
+        client.post(
+            f"/admin/players/{reg_ids['23CAP101']}/assign",
+            data={"team_id": "", "team_role": "player", "csrf_token": csrf},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    assert client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]["captain"] == ""
+    with SessionLocal() as db:
+        assert db.get(Team, tid).captain == ""
+
+    # 3. Assigning Player B as Captain and then deleting Player B clears team.captain to ""
+    assert (
+        client.post(
+            f"/admin/players/{reg_ids['23CAP102']}/assign",
+            data={"team_id": str(tid), "team_role": "captain", "csrf_token": csrf},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    assert (
+        client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]["captain"]
+        == "Captain Beta (23CAP102)"
+    )
+
+    assert (
+        client.post(
+            f"/admin/players/{reg_ids['23CAP102']}/delete",
+            data={"csrf_token": csrf},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    assert client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]["captain"] == ""
+    with SessionLocal() as db:
+        assert db.get(Team, tid).captain == ""
+
+    # 4. Assigning Player C as Vice-Captain and deleting Player C clears team.vice_captain to ""
+    assert (
+        client.post(
+            f"/admin/players/{reg_ids['23CAP103']}/assign",
+            data={"team_id": str(tid), "team_role": "vice_captain", "csrf_token": csrf},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    assert (
+        client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]["vice_captain"]
+        == "Squad Gamma (23CAP103)"
+    )
+    assert (
+        client.post(
+            f"/admin/players/{reg_ids['23CAP103']}/delete",
+            data={"csrf_token": csrf},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    assert client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]["vice_captain"] == ""
+
+
+def test_admin_hardening_finance_teams_players_and_ai_mode(client: TestClient):
+    import json
+    from urllib.parse import unquote_plus
+    from app.models import PlayerAccount, PlayerRegistration, Team
+
+    csrf = _login_and_get_csrf(client)
+
+    # 1. Finance bounds: admin_create_expense & admin_update_total_budget reject nan/inf/negative/>1e12
+    fin_before = client.get("/api/finance").json()
+    for bad_amt in ("nan", "inf", "-inf", "-1", "-0.01", "1000000000000.01", "1000000000001", "1e13"):
+        bad_exp = client.post(
+            "/admin/finance/create",
+            data={
+                "title": "Invalid Expense",
+                "entry_type": "expense",
+                "amount": bad_amt,
+                "csrf_token": csrf,
+            },
+        )
+        assert bad_exp.status_code == 400
+    fin_after_exp = client.get("/api/finance").json()
+    assert fin_after_exp["total_spent"] == pytest.approx(fin_before["total_spent"])
+    assert len(fin_after_exp["expenses"]) == len(fin_before["expenses"])
+
+    for over_budget in ("1000000000000.01", "1000000000001", "1e13"):
+        bad_bud = client.post(
+            "/admin/finance/budget",
+            data={"total_budget": over_budget, "csrf_token": csrf},
+        )
+        assert bad_bud.status_code == 400
+    assert client.get("/api/finance").json()["total_budget"] == pytest.approx(fin_before["total_budget"])
+
+    # Exact 1e12 cap is accepted
+    max_bud = client.post(
+        "/admin/finance/budget",
+        data={"total_budget": "1000000000000", "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert max_bud.status_code == 303
+    assert client.get("/api/finance").json()["total_budget"] == pytest.approx(1_000_000_000_000.0)
+
+    # 2. admin_create_team rejects whitespace-only name with 400
+    cricket_ev = next(e for e in client.get("/api/events").json() if e["slug"] == "cricket")
+    for blank_name in ("   ", "\t\n  "):
+        blank_resp = client.post(
+            f"/admin/events/{cricket_ev['id']}/teams/create",
+            data={"division": "boys", "name": blank_name, "csrf_token": csrf},
+        )
+        assert blank_resp.status_code == 400
+
+    # 3. admin_create_team preserves replace_team_id & its stored images when new photo upload is invalid
+    boys_teams = client.get("/api/events/cricket/bracket?division=boys").json()["teams"]
+    assert len(boys_teams) == 8
+    replace_target = boys_teams[-1]
+    target_id = replace_target["id"]
+
+    upd_target = client.post(
+        f"/admin/teams/{target_id}/update",
+        data={"name": replace_target["name"], "csrf_token": csrf},
+        files=[
+            ("logo", ("target_logo.png", _sample_png_bytes((20, 40, 80)), "image/png")),
+            ("photo", ("target_photo.png", _sample_png_bytes((80, 40, 20)), "image/png")),
+        ],
+        follow_redirects=False,
+    )
+    assert upd_target.status_code == 303
+
+    target_stats = client.get(f"/api/events/cricket/teams/{target_id}/stats").json()["team"]
+    with SessionLocal() as db:
+        db_team = db.get(Team, target_id)
+        target_photos = json.loads(db_team.photos_json or "[]")
+    assert len(target_photos) == 1
+    logo_rel = target_stats["logo_url"].removeprefix("/uploads/")
+    photo_rel = target_photos[0].removeprefix("/uploads/")
+    logo_file = storage_mod.UPLOAD_DIR / logo_rel
+    photo_file = storage_mod.UPLOAD_DIR / photo_rel
+    assert logo_file.is_file()
+    assert photo_file.is_file()
+
+    for bad_file in (
+        ("corrupt.png", b"not-a-valid-png", "image/png"),
+        ("payload.html", b"<script>alert(1)</script>", "text/html"),
+    ):
+        failed_replace = client.post(
+            f"/admin/events/{cricket_ev['id']}/teams/create",
+            data={
+                "division": "boys",
+                "name": "Failed Replacement XI",
+                "replace_team_id": str(target_id),
+                "csrf_token": csrf,
+            },
+            files={"photo": bad_file},
+        )
+        assert failed_replace.status_code == 400
+
+    boys_after_fail = client.get("/api/events/cricket/bracket?division=boys").json()["teams"]
+    assert any(t["id"] == target_id for t in boys_after_fail)
+    assert all(t["name"] != "Failed Replacement XI" for t in boys_after_fail)
+    assert logo_file.is_file()
+    assert photo_file.is_file()
+    with SessionLocal() as db:
+        db_team_after = db.get(Team, target_id)
+        assert db_team_after is not None
+        assert db_team_after.logo_url == target_stats["logo_url"]
+        assert json.loads(db_team_after.photos_json or "[]") == target_photos
+    stats_page_after_fail = client.get(f"/events/cricket/teams/{target_id}/stats")
+    assert stats_page_after_fail.status_code == 200
+    assert target_stats["logo_url"] in stats_page_after_fail.text
+    assert target_photos[0] in stats_page_after_fail.text
+
+    # 4. Admin 1. Players Regenerate Password & Delete forms include hidden filters & no plaintext password in ?msg=
+    assert (
+        _register_player(
+            client,
+            roll_no="23FLT901",
+            full_name="Filter Audit Player",
+            phone="9876599901",
+        ).status_code
+        == 201
+    )
+    with SessionLocal() as db:
+        flt_reg_id = db.query(PlayerRegistration).filter_by(roll_no="23FLT901").one().id
+
+    players_html = client.get(
+        f"/admin?section=players&event_id={cricket_ev['id']}&gender=boys&unassigned=1&q=23FLT901"
+    ).text
+
+    for action_path in (
+        f"/admin/players/{flt_reg_id}/regenerate-password",
+        f"/admin/players/{flt_reg_id}/delete",
+    ):
+        form_match = re.search(
+            rf'<form[^>]*action="{re.escape(action_path)}"[^>]*>([\s\S]*?)</form>',
+            players_html,
+        )
+        assert form_match is not None
+        form_body = form_match.group(1)
+        assert f'<input type="hidden" name="filter_event_id" value="{cricket_ev["id"]}" />' in form_body
+        assert '<input type="hidden" name="filter_gender" value="boys" />' in form_body
+        assert '<input type="hidden" name="filter_unassigned" value="1" />' in form_body
+        assert '<input type="hidden" name="filter_q" value="23FLT901" />' in form_body
+
+    # Regenerate password (phone reset): filter params preserved & phone password NOT leaked in ?msg=
+    regen_phone = client.post(
+        f"/admin/players/{flt_reg_id}/regenerate-password",
+        data={
+            "filter_event_id": str(cricket_ev["id"]),
+            "filter_gender": "boys",
+            "filter_unassigned": "1",
+            "filter_q": "23FLT901",
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert regen_phone.status_code == 303
+    loc_phone = regen_phone.headers["location"]
+    assert f"section=players&event_id={cricket_ev['id']}&gender=boys&unassigned=1&q=23FLT901" in loc_phone
+    assert "9876599901" not in loc_phone
+    assert "9876599901" not in unquote_plus(loc_phone)
+
+    # Regenerate password (ASH- fallback reset): filter params preserved & generated password NOT leaked in ?msg=
+    with SessionLocal() as db:
+        acc = db.query(PlayerAccount).filter_by(roll_no="23FLT901").one()
+        reg = db.get(PlayerRegistration, flt_reg_id)
+        acc.phone = ""
+        reg.phone = ""
+        db.commit()
+
+    regen_fallback = client.post(
+        f"/admin/players/{flt_reg_id}/regenerate-password",
+        data={
+            "filter_event_id": str(cricket_ev["id"]),
+            "filter_gender": "boys",
+            "filter_unassigned": "1",
+            "filter_q": "23FLT901",
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert regen_fallback.status_code == 303
+    loc_fb = regen_fallback.headers["location"]
+    assert f"section=players&event_id={cricket_ev['id']}&gender=boys&unassigned=1&q=23FLT901" in loc_fb
+    with SessionLocal() as db:
+        issued_pw = db.query(PlayerAccount).filter_by(roll_no="23FLT901").one().issued_password
+        assert issued_pw.startswith("ASH-")
+    assert issued_pw not in loc_fb
+    assert issued_pw not in unquote_plus(loc_fb)
+    assert "ASH-" not in unquote_plus(loc_fb)
+
+    # Delete preserves filters
+    del_flt = client.post(
+        f"/admin/players/{flt_reg_id}/delete",
+        data={
+            "filter_event_id": str(cricket_ev["id"]),
+            "filter_gender": "boys",
+            "filter_unassigned": "1",
+            "filter_q": "23FLT901",
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert del_flt.status_code == 303
+    assert (
+        f"section=players&event_id={cricket_ev['id']}&gender=boys&unassigned=1&q=23FLT901"
+        in del_flt.headers["location"]
+    )
+    with SessionLocal() as db:
+        assert db.get(PlayerRegistration, flt_reg_id) is None
+
+    # 5. Invalid AI enhance mode rejected with 400
+    for bad_mode in ("invalid", "html", "admin"):
+        ai_bad = client.post(
+            "/admin/tabs/ai-enhance",
+            json={
+                "title": "Notice",
+                "content": "Matches start at 9 AM.",
+                "mode": bad_mode,
+                "csrf_token": csrf,
+            },
+            headers={"Accept": "application/json"},
+        )
+        assert ai_bad.status_code == 400
+        assert "Invalid AI enhance mode" in ai_bad.json()["detail"]
+
+

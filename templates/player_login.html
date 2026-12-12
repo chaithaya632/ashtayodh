@@ -6,7 +6,7 @@
   <span class="arena-kicker">PLAYER PORTAL</span>
   <h2 class="panel-heading" style="margin-bottom:6px;">Player Team Login</h2>
   <p style="font-size: 13px; color: var(--espresso); margin-top:0;">
-    Sign in with your <strong>College Roll Number</strong> and the <strong>system-generated password</strong> issued when you are added to a team.
+    Sign in with your College Roll Number and your registered Phone Number (or personal password if changed).
   </p>
 
   {% if error %}
@@ -29,13 +29,13 @@
       />
     </div>
     <div class="form-field">
-      <label for="password">Team Login Password</label>
+      <label for="password">Login Password (Registered Phone Number)</label>
       <input
         id="password"
         name="password"
         type="password"
         class="form-control"
-        placeholder="e.g. ASH-XXXXXX"
+        placeholder="e.g. 9876543210"
         required
         autocomplete="current-password"
       />

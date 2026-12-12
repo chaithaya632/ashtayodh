@@ -2,6 +2,7 @@
 {% block title %}Admin Control Panel — {{ festival_title }}{% endblock %}
 
 {% block content %}
+<input type="hidden" id="adminCsrfToken" data-admin-csrf value="{{ csrf_token }}" />
 <div class="section-header-bar glass-panel">
   <div>
     <h2>Admin Control Panel</h2>
@@ -21,7 +22,7 @@
       4. Menu Tabs
     </a>
     <a href="/admin?section=slides" class="btn btn-sm {% if section == 'slides' %}btn-gold{% else %}btn-ghost{% endif %}">
-      5. Home Slider
+      5. Slider &amp; Marquee
     </a>
     <a href="/admin?section=finance" class="btn btn-sm {% if section == 'finance' %}btn-gold{% else %}btn-ghost{% endif %}">
       6. Finance
@@ -136,10 +137,13 @@
           <div style="margin-top:2px; font-size:12px; color:var(--maroon); font-weight:600;">{{ p.player_spec }}</div>
           {% if p.secondary_spec %}<div style="font-size:11px;">{{ p.secondary_spec }}</div>{% endif %}
         </td>
-        <td style="min-width:265px;">
+        <td style="min-width:290px;">
           <div style="margin-bottom:6px;">
             {% if p.team %}
             <span class="pill-badge pill-badge-gold">{{ p.team.name }} • {{ p.team_role.replace('_', ' ')|title }}</span>
+            <div style="font-size:11px; color:var(--espresso); margin-top:4px;">
+              <strong>Captain:</strong> {{ p.team.captain or 'Not set' }}{% if p.team.vice_captain %} &bull; <strong>VC:</strong> {{ p.team.vice_captain }}{% endif %}
+            </div>
             {% else %}
             <span class="pill-badge">Waiting for Team</span>
             {% endif %}
@@ -148,42 +152,48 @@
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             <input type="hidden" name="filter_event_id" value="{{ event_filter_id or '' }}" />
             <input type="hidden" name="filter_gender" value="{{ gender_filter or '' }}" />
+            <input type="hidden" name="filter_unassigned" value="{{ '1' if unassigned_only else '' }}" />
+            <input type="hidden" name="filter_q" value="{{ search_query or '' }}" />
             <select name="team_id" class="form-control" aria-label="Assign team for {{ p.roll_no }}">
               <option value="">-- Unassigned (Remove from Team) --</option>
               {% for tm in ev_teams %}
               <option value="{{ tm.id }}" {% if p.team_id == tm.id %}selected{% endif %}>{{ tm.name }}{% if ev_teams|length > 8 %} [{{ division_label(tm.division) }}]{% endif %}</option>
               {% endfor %}
             </select>
-            <div style="display:flex; gap:6px;">
-              <select name="team_role" class="form-control" aria-label="Role for {{ p.roll_no }}">
-                <option value="player" {% if p.team_role == 'player' %}selected{% endif %}>Player</option>
-                <option value="captain" {% if p.team_role == 'captain' %}selected{% endif %}>Captain</option>
-                <option value="vice_captain" {% if p.team_role == 'vice_captain' %}selected{% endif %}>Vice-Captain</option>
-              </select>
-              <button type="submit" class="btn btn-gold btn-sm">Assign</button>
+            {% if not ev_teams %}
+            <div style="font-size:11.5px; color:var(--terracotta); font-weight:600;">No team created yet — create in Teams &amp; Squads</div>
+            {% endif %}
+            <div class="player-assign-role-btns">
+              <button type="submit" name="team_role" value="player" class="btn btn-gold btn-sm">Add / Save Player</button>
+              <button type="submit" name="team_role" value="captain" class="btn btn-maroon btn-sm" title="Assign as Team Captain">★ Captain</button>
+              <button type="submit" name="team_role" value="vice_captain" class="btn btn-ghost btn-sm" title="Assign as Vice-Captain">VC</button>
             </div>
           </form>
         </td>
         <td>
-          {% if p.team_id %}
-            {% if p.account.password_is_custom %}
-            <span class="pill-badge">Changed by Player</span>
-            {% elif p.account.issued_password %}
-            <div class="pill-badge pill-badge-gold" style="font-family:monospace;">{{ p.account.issued_password }}</div>
-            {% endif %}
-            <form method="post" action="/admin/players/{{ p.id }}/regenerate-password" style="margin-top:6px;">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-              <input type="hidden" name="filter_event_id" value="{{ event_filter_id or '' }}" />
-              <button type="submit" class="btn btn-ghost btn-sm">Reset PW</button>
-            </form>
+          {% if p.account and p.account.password_is_custom %}
+          <span class="pill-badge">Changed by Player</span>
+          {% elif p.account and p.account.issued_password %}
+          <div class="pill-badge pill-badge-gold" style="font-family:monospace;">{{ p.account.issued_password }}</div>
           {% else %}
-            <span style="font-size:12px; opacity:0.78;">Auto-generated when placed in a team</span>
+          <span style="font-size:12px; opacity:0.78;">No phone set yet</span>
           {% endif %}
+          <form method="post" action="/admin/players/{{ p.id }}/regenerate-password" style="margin-top:6px;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <input type="hidden" name="filter_event_id" value="{{ event_filter_id or '' }}" />
+            <input type="hidden" name="filter_gender" value="{{ gender_filter or '' }}" />
+            <input type="hidden" name="filter_unassigned" value="{{ '1' if unassigned_only else '' }}" />
+            <input type="hidden" name="filter_q" value="{{ search_query or '' }}" />
+            <button type="submit" class="btn btn-ghost btn-sm">Reset to Phone</button>
+          </form>
         </td>
         <td>
           <form method="post" action="/admin/players/{{ p.id }}/delete" data-confirm="Remove {{ p.full_name }} ({{ p.roll_no }}) permanently?">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             <input type="hidden" name="filter_event_id" value="{{ event_filter_id or '' }}" />
+            <input type="hidden" name="filter_gender" value="{{ gender_filter or '' }}" />
+            <input type="hidden" name="filter_unassigned" value="{{ '1' if unassigned_only else '' }}" />
+            <input type="hidden" name="filter_q" value="{{ search_query or '' }}" />
             <button type="submit" class="btn btn-terracotta btn-sm">Delete</button>
           </form>
         </td>
@@ -221,7 +231,7 @@
 </div>
 
 {% if managed_team %}
-<div class="glass-panel admin-squad-drawer" role="region" aria-label="Manage Squad for {{ managed_team.name }}">
+<div id="squadDrawer" class="glass-panel admin-squad-drawer" role="region" aria-label="Manage Squad for {{ managed_team.name }}">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
     <div>
       <span class="arena-kicker">MANAGE SQUAD • {{ selected_event.name|upper }} • {{ division_label(managed_team.division)|upper }}</span>
@@ -267,29 +277,50 @@
     {% if event_players %}
     <div id="manageSquadGrid" class="wizard-players-grid" style="margin-bottom:14px;">
       {% for ep in event_players %}
-      <label
-        class="wizard-player-card"
+      {% set is_cap = (ep.id == managed_captain_id) %}
+      {% set is_vc = (ep.id == managed_vc_id) %}
+      <div
+        class="wizard-player-card wizard-player-card-squad {% if is_cap %}is-captain{% elif is_vc %}is-vice-captain{% endif %}"
         data-filter-item
+        data-player-id="{{ ep.id }}"
         data-search-text="{{ (ep.full_name ~ ' ' ~ ep.roll_no ~ ' ' ~ ep.department ~ ' ' ~ ep.year ~ ' ' ~ ep.player_spec)|lower }}"
       >
-        <input type="checkbox" name="player_ids" value="{{ ep.id }}" {% if ep.id in managed_player_ids %}checked{% endif %} />
-        {% if ep.photo_url %}
-        <img src="{{ ep.photo_url }}" alt="{{ ep.full_name }}" class="player-avatar" loading="lazy" />
-        {% else %}
-        <span class="player-avatar player-avatar-fallback" aria-hidden="true">{{ ep.full_name[:1]|upper }}</span>
-        {% endif %}
-        <div>
-          <strong>{{ ep.full_name }} ({{ ep.roll_no }})</strong>
-          <div style="font-size:12px;">{{ ep.year }} • {{ ep.department }} • <span style="color:var(--maroon); font-weight:600;">{{ ep.player_spec }}</span></div>
-          {% if ep.team_id == managed_team.id %}
-          <div style="font-size:11px; color:#166534; font-weight:700;">In {{ managed_team.name }} ({{ ep.team_role.replace('_', ' ')|title }})</div>
-          {% elif ep.team %}
-          <div style="font-size:11px; color:var(--terracotta); font-weight:600;">Currently in: {{ ep.team.name }} (checking moves them here)</div>
+        <label class="wizard-player-select" for="squad-player-{{ ep.id }}">
+          <input id="squad-player-{{ ep.id }}" type="checkbox" name="player_ids" value="{{ ep.id }}" {% if ep.id in managed_player_ids %}checked{% endif %} />
+          {% if ep.photo_url %}
+          <img src="{{ ep.photo_url }}" alt="{{ ep.full_name }}" class="player-avatar" loading="lazy" />
           {% else %}
-          <div style="font-size:11px; color:var(--espresso);">Available</div>
+          <span class="player-avatar player-avatar-fallback" aria-hidden="true">{{ ep.full_name[:1]|upper }}</span>
           {% endif %}
+          <div>
+            <strong>{{ ep.full_name }} ({{ ep.roll_no }})</strong>
+            <div style="font-size:12px;">{{ ep.year }} • {{ ep.department }} • <span style="color:var(--maroon); font-weight:600;">{{ ep.player_spec }}</span></div>
+            {% if ep.team_id == managed_team.id %}
+            <div style="font-size:11px; color:#166534; font-weight:700;">In {{ managed_team.name }} ({{ ep.team_role.replace('_', ' ')|title }})</div>
+            {% elif ep.team %}
+            <div style="font-size:11px; color:var(--terracotta); font-weight:600;">Currently in: {{ ep.team.name }} (checking moves them here)</div>
+            {% else %}
+            <div style="font-size:11px; color:var(--espresso);">Available</div>
+            {% endif %}
+          </div>
+        </label>
+        <div class="squad-pick-actions">
+          <button
+            type="button"
+            class="btn btn-sm btn-ghost squad-pick-btn {% if is_cap %}is-active-cap{% endif %}"
+            data-squad-pick-role="captain"
+            data-player-id="{{ ep.id }}"
+            aria-pressed="{{ 'true' if is_cap else 'false' }}"
+          >★ Make C</button>
+          <button
+            type="button"
+            class="btn btn-sm btn-ghost squad-pick-btn {% if is_vc %}is-active-vc{% endif %}"
+            data-squad-pick-role="vice_captain"
+            data-player-id="{{ ep.id }}"
+            aria-pressed="{{ 'true' if is_vc else 'false' }}"
+          >Make VC</button>
         </div>
-      </label>
+      </div>
       {% endfor %}
     </div>
     <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
@@ -311,7 +342,10 @@
       <h3 style="margin:0; color:var(--maroon);">Batch Teams, Squads &amp; Points — {{ selected_event.name }} ({{ division_label(selected_division) }} • {{ selected_teams|length }} / 8)</h3>
       <p class="section-sub">Click <strong>Manage Squad</strong> on any team to select its registered students, or upload a team logo and update points.</p>
     </div>
-    <a href="/events/{{ selected_event.slug }}?division={{ selected_division }}" class="btn btn-ghost btn-sm">View Public Bracket ↗</a>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+      <a href="/admin?section=events&create_step=1&event_id={{ selected_event.id }}&division={{ selected_division }}#teamWizardBox" class="btn btn-maroon btn-sm">+ Create Team</a>
+      <a href="/events/{{ selected_event.slug }}?division={{ selected_division }}" class="btn btn-ghost btn-sm">View Public Bracket ↗</a>
+    </div>
   </div>
 
   <table class="glass-table">
@@ -415,7 +449,7 @@
 </div>
 
 <!-- ADVANCED / SECONDARY: ADD OR REPLACE A TEAM SLOT + EDIT EVENT DESCRIPTION -->
-<details class="glass-panel admin-secondary-box" style="margin-bottom:20px;" {% if create_step %}open{% endif %}>
+<details id="teamWizardBox" class="glass-panel admin-secondary-box" style="margin-bottom:20px;" {% if create_step %}open{% endif %}>
   <summary class="admin-secondary-summary">
     + Advanced: Add or Replace One of the 8 Team Slots (or Edit Event Description)
   </summary>
@@ -683,9 +717,12 @@
 <!-- 4. MENU TABS MANAGER -->
 {% if section == 'tabs' %}
 <div class="glass-panel" style="padding:20px; margin-bottom:20px;">
-  <h3 style="margin-top:0; color:var(--maroon);">Add New Menu Tab</h3>
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+    <h3 style="margin:0; color:var(--maroon);">Add New Menu Tab</h3>
+    <a href="/admin?section=slides#marqueeEditor" class="btn btn-maroon btn-sm">Edit Scrolling Marquee →</a>
+  </div>
   <form method="post" action="/admin/tabs/create" class="form-grid" data-ai-scope>
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" data-admin-csrf />
     <div class="form-field">
       <label>Tab Title</label>
       <input name="title" class="form-control" placeholder="e.g. Sponsors" required />
@@ -735,7 +772,7 @@
       <tr data-ai-scope>
         <td>
           <form id="tab-form-{{ t.id }}" method="post" action="/admin/tabs/{{ t.id }}/update"></form>
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" form="tab-form-{{ t.id }}" />
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" form="tab-form-{{ t.id }}" data-admin-csrf />
           <input name="title" value="{{ t.title }}" class="form-control" form="tab-form-{{ t.id }}" {% if t.is_fixed %}readonly{% endif %} />
           {% if t.is_fixed %}<small style="color:var(--maroon);">Fixed System Tab</small>{% endif %}
         </td>
@@ -774,8 +811,104 @@
 </div>
 {% endif %}
 
-<!-- 5. HOME SLIDER MANAGER -->
+<!-- 5. HOME SLIDER & MARQUEE MANAGER -->
 {% if section == 'slides' %}
+<div id="marqueeEditor" class="glass-panel" style="padding:20px; margin-bottom:20px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+    <div>
+      <h3 style="margin:0; color:var(--maroon);">Edit Homepage Scrolling Heading (Live Marquee Bar)</h3>
+      <p class="section-sub">Update the live announcement strip shown directly below the homepage slider. Leave both texts blank to hide it.</p>
+    </div>
+    <a href="/" class="btn btn-ghost btn-sm">View Live Homepage ↗</a>
+  </div>
+  <form method="post" action="/admin/marquee/update">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" data-admin-csrf />
+    <input type="hidden" name="next_section" value="slides" />
+    <div class="marquee-editor-grid">
+      <div class="glass-panel-inner marquee-slot-card" data-ai-scope>
+        <div class="form-field" style="margin-bottom:10px;">
+          <label for="ticker_badge_1">Announcement 1 Badge Pill (Optional, max 40 chars)</label>
+          <input
+            id="ticker_badge_1"
+            name="ticker_badge_1"
+            type="text"
+            maxlength="40"
+            value="{{ ticker_badge_1|default('', true) }}"
+            class="form-control"
+            placeholder="e.g. LIVE"
+          />
+        </div>
+        <div class="form-field">
+          <div class="ai-field-head">
+            <label for="ticker_text_1" style="margin:0;">Announcement 1 Text (max 280 chars)</label>
+            <div class="ai-toolbar">
+              <button
+                type="button"
+                class="btn btn-sm btn-maroon"
+                data-ai-enhance
+                data-ai-mode="ticker"
+                data-ai-title="Scrolling Marquee Announcement 1"
+              >✨ AI Enhance</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-ai-undo hidden>↩ Undo</button>
+            </div>
+          </div>
+          <textarea
+            id="ticker_text_1"
+            name="ticker_text_1"
+            class="form-control"
+            rows="2"
+            maxlength="280"
+            placeholder="First announcement shown in the homepage live marquee bar..."
+          >{{ ticker_text_1|default('', true) }}</textarea>
+          <div class="ai-status-msg" data-ai-status aria-live="polite"></div>
+        </div>
+      </div>
+
+      <div class="glass-panel-inner marquee-slot-card" data-ai-scope>
+        <div class="form-field" style="margin-bottom:10px;">
+          <label for="ticker_badge_2">Announcement 2 Badge Pill (Optional, max 40 chars)</label>
+          <input
+            id="ticker_badge_2"
+            name="ticker_badge_2"
+            type="text"
+            maxlength="40"
+            value="{{ ticker_badge_2|default('', true) }}"
+            class="form-control"
+            placeholder="e.g. ASHTA ARENAS"
+          />
+        </div>
+        <div class="form-field">
+          <div class="ai-field-head">
+            <label for="ticker_text_2" style="margin:0;">Announcement 2 Text (max 280 chars)</label>
+            <div class="ai-toolbar">
+              <button
+                type="button"
+                class="btn btn-sm btn-maroon"
+                data-ai-enhance
+                data-ai-mode="ticker"
+                data-ai-title="Scrolling Marquee Announcement 2"
+              >✨ AI Enhance</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-ai-undo hidden>↩ Undo</button>
+            </div>
+          </div>
+          <textarea
+            id="ticker_text_2"
+            name="ticker_text_2"
+            class="form-control"
+            rows="2"
+            maxlength="280"
+            placeholder="Second announcement shown in the homepage live marquee bar..."
+          >{{ ticker_text_2|default('', true) }}</textarea>
+          <div class="ai-status-msg" data-ai-status aria-live="polite"></div>
+        </div>
+      </div>
+    </div>
+    <div style="margin-top:12px;">
+      <button type="submit" class="btn btn-gold">Save Scrolling Marquee</button>
+    </div>
+  </form>
+</div>
+
 <div class="glass-panel" style="padding:20px; margin-bottom:20px;">
   <h3 style="margin-top:0; color:var(--maroon);">Upload New Homepage Banner Slide (JPG / PNG / WebP, max 5 MB)</h3>
   <form method="post" action="/admin/slides/create" enctype="multipart/form-data" class="form-grid">
@@ -871,6 +1004,29 @@
   <div class="kpi-card glass-panel"><div class="kpi-label">Total Budget</div><div class="kpi-value">₹ {{ "{:,.2f}".format(finance.total_budget) }}</div></div>
   <div class="kpi-card glass-panel"><div class="kpi-label">Total Spent</div><div class="kpi-value">₹ {{ "{:,.2f}".format(finance.total_spent) }}</div></div>
   <div class="kpi-card glass-panel "><div class="kpi-label">Balance</div><div class="kpi-value">₹ {{ "{:,.2f}".format(finance.balance) }}</div></div>
+</div>
+
+<div class="glass-panel" style="padding:18px 20px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+  <div>
+    <h3 style="margin:0; color:var(--maroon);">Modify Total Budget</h3>
+    <p class="section-sub">Set the tournament Total Budget directly — Balance updates automatically against total expenses.</p>
+  </div>
+  <form method="post" action="/admin/finance/budget" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+    <label for="finance_total_budget" class="admin-mini-label" style="margin:0;">Total Budget (₹)</label>
+    <input
+      id="finance_total_budget"
+      name="total_budget"
+      type="number"
+      step="0.01"
+      min="0"
+      value="{{ '%.2f'|format(finance.total_budget) }}"
+      class="form-control"
+      style="width:170px;"
+      required
+    />
+    <button type="submit" class="btn btn-gold btn-sm">Update Total Budget</button>
+  </form>
 </div>
 
 <div class="glass-panel" style="padding:20px; margin-bottom:20px;">

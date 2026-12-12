@@ -39,14 +39,24 @@
 </section>
 
 <!-- 2. Proclamation Marquee Ticker (Reference Style) -->
+{% set t1 = (ticker_text_1|default('', true))|trim %}
+{% set b1 = (ticker_badge_1|default('', true))|trim %}
+{% set t2 = (ticker_text_2|default('', true))|trim %}
+{% set b2 = (ticker_badge_2|default('', true))|trim %}
+{% if t1 or t2 %}
 <div class="epic-ticker" aria-label="Live Announcements">
   <div class="epic-ticker-track">
-    <span class="ticker-pill">LIVE</span>
-    <span>Hover over <strong>Events</strong> in the menu bar and point at <strong>Cricket</strong> (or any event) to inspect its Transparent Tree Graph &amp; Team Stats directly.</span>
-    <span class="ticker-pill">ASHTA ARENAS</span>
-    <span>Click any of the 8 teams directly on the tree graph to view captain details, photos, rankings &amp; downloadable PDF reports in place.</span>
+    {% if t1 %}
+      {% if b1 %}<span class="ticker-pill">{{ b1 }}</span>{% endif %}
+      <span>{{ t1 }}</span>
+    {% endif %}
+    {% if t2 %}
+      {% if b2 %}<span class="ticker-pill">{{ b2 }}</span>{% endif %}
+      <span>{{ t2 }}</span>
+    {% endif %}
   </div>
 </div>
+{% endif %}
 
 <!-- 3. The 8 Uniform Event Cards (Roman Numeral Museum Vitrines) -->
 <section aria-label="Eight ASHTAYODH Events" class="reveal-on-scroll">

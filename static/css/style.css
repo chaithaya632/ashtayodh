@@ -1773,6 +1773,70 @@ h1, h2, h3, h4, .serif {
   flex-shrink: 0;
 }
 
+.player-assign-role-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.marquee-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 860px) {
+  .marquee-editor-grid { grid-template-columns: 1fr; }
+}
+.marquee-slot-card {
+  padding: 14px;
+}
+
+.wizard-player-card-squad {
+  flex-direction: column;
+  gap: 8px;
+  cursor: default;
+}
+.wizard-player-card-squad.is-captain {
+  border-color: var(--maroon);
+  background: rgba(254, 187, 96, 0.24);
+  box-shadow: 0 0 0 1px var(--gold);
+}
+.wizard-player-card-squad.is-vice-captain {
+  border-color: var(--terracotta);
+  background: rgba(254, 229, 199, 0.85);
+}
+.wizard-player-select {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  cursor: pointer;
+}
+.squad-pick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 28px;
+  width: 100%;
+}
+.squad-pick-btn {
+  padding: 3px 9px;
+  font-size: 11px;
+  border-radius: 999px;
+}
+.squad-pick-btn.is-active-cap {
+  background: var(--maroon);
+  color: var(--gold);
+  border-color: var(--gold);
+  box-shadow: 0 3px 10px rgba(144, 39, 36, 0.28);
+}
+.squad-pick-btn.is-active-vc {
+  background: var(--terracotta);
+  color: var(--ivory);
+  border-color: var(--maroon);
+  box-shadow: 0 3px 10px rgba(222, 73, 51, 0.25);
+}
+
 /* ==========================================================================
    Sleek Museum-Grade Steel & Gold Sword Pointer + Ember Click Effects
    ========================================================================== */
