@@ -76,7 +76,7 @@ def test_public_pages_and_8_events(client: TestClient):
     assert hero_html.count('class="hero-slide-copy"') == 5
     css_res = client.get("/static/css/style.css")
     assert css_res.status_code == 200
-    assert "ASHTAYODH Royal Heraldic Eagle Pointer" in css_res.text
+    assert "ASHTAYODH Royal Warrior Sword Pointer" in css_res.text
     assert "Cricket" in home.text
     assert "nav-tree-flyout" in home.text
     assert 'data-select-tab="rules-honor"' in home.text
