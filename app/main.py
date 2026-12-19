@@ -126,9 +126,9 @@ _db_initialized = False
 _db_init_lock = threading.Lock()
 
 _DEFAULT_META_DESCRIPTION = (
-    "ASHTAYODH — Official Intra Mural Tournament portal of NRI College of Allied Health Care "
-    "Sciences & Medical Laboratory Sciences, Chinakakani, Guntur Dist. (A.P.). View fixtures, "
-    "team stats, player registrations, and festival finance."
+    "ASHTAYODH 2026 — Official Intra Mural Sports Tournament portal for NRI College of Allied Health Care "
+    "Sciences & Medical Laboratory Sciences (AHS & MLS / MLT), Chinakakani, Guntur Dist. (A.P.). Fixtures, "
+    "cricket, kabaddi, volleyball, team stats, player registration & transparent finance."
 )
 
 
@@ -356,6 +356,14 @@ def sitemap_xml(db: Session = Depends(get_db)):
         "</urlset>"
     )
     return Response(content=xml_body, media_type="application/xml")
+
+
+@app.get("/googlea067bdf10602f4ff.html", include_in_schema=False)
+def google_site_verification_file():
+    return PlainTextResponse(
+        content="google-site-verification: googlea067bdf10602f4ff.html",
+        media_type="text/html",
+    )
 
 
 @app.get("/favicon.ico", include_in_schema=False)

@@ -21,7 +21,9 @@ CANONICAL_BASE_URL = (
     os.getenv("CANONICAL_BASE_URL", "https://ahsmlt.nrisprots.in").strip().rstrip("/")
     or "https://ahsmlt.nrisprots.in"
 )
-GOOGLE_SITE_VERIFICATION = os.getenv("GOOGLE_SITE_VERIFICATION", "").strip()
+GOOGLE_SITE_VERIFICATION = os.getenv(
+    "GOOGLE_SITE_VERIFICATION", "5GMWdpgxzIJ_XaPuwdHtJlf2gBYtuhq2IX_KSjRSIS8"
+).strip()
 
 WRITABLE_ROOT = Path("/tmp") if IS_VERCEL else BASE_DIR
 UPLOAD_DIR = WRITABLE_ROOT / "uploads"

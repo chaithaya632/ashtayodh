@@ -1,5 +1,47 @@
 {% extends "base.html" %}
-{% block title %}{{ festival_title }} — {{ college_name }}{% endblock %}
+{% block title %}{{ festival_title }} 2026 — {{ college_name }}{% endblock %}
+{% block extra_head %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "name": "ASHTAYODH 2026",
+      "alternateName": ["ASHTAYODH", "NRI AHS & MLT Sports", "NRI AHS & MLS Sports"],
+      "url": "https://ahsmlt.nrisprots.in/"
+    },
+    {
+      "@type": "SportsEvent",
+      "name": "ASHTAYODH 2026 — Intra Mural Tournament",
+      "description": "Annual Intra Mural Sports Tournament organised by NRI College of Allied Health Care Sciences & Medical Laboratory Sciences (AHS & MLS / MLT), Chinakakani, Guntur Dist. (A.P.).",
+      "startDate": "2026-12-26T08:30:00+05:30",
+      "endDate": "2026-12-30T18:00:00+05:30",
+      "eventStatus": "https://schema.org/EventScheduled",
+      "eventAttendanceMode": "https://schema.org/OfflineEventAttendanceMode",
+      "url": "https://ahsmlt.nrisprots.in/",
+      "image": "https://ahsmlt.nrisprots.in/static/images/og-cover.jpg?v=1",
+      "location": {
+        "@type": "Place",
+        "name": "NRI College of Allied Health Care Sciences & Medical Laboratory Sciences Playground",
+        "address": {
+          "@type": "PostalAddress",
+          "streetAddress": "Chinakakani",
+          "addressLocality": "Guntur",
+          "addressRegion": "Andhra Pradesh",
+          "addressCountry": "IN"
+        }
+      },
+      "organizer": {
+        "@type": "CollegeOrUniversity",
+        "name": "NRI College of Allied Health Care Sciences & Medical Laboratory Sciences",
+        "url": "https://ahsmlt.nrisprots.in/"
+      }
+    }
+  ]
+}
+</script>
+{% endblock %}
 
 {% block content %}
 {% set romans = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"] %}
