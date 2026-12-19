@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Page Not Found — {{ festival_title }}{% endblock %}
+
+{% block content %}
+<section class="glass-panel ornate-corners" style="max-width: 640px; margin: 44px auto; padding: 38px 28px; text-align: center;" aria-labelledby="notFoundTitle">
+  <span class="corner-filigree tl" aria-hidden="true"></span>
+  <span class="corner-filigree tr" aria-hidden="true"></span>
+  <span class="corner-filigree bl" aria-hidden="true"></span>
+  <span class="corner-filigree br" aria-hidden="true"></span>
+  <span class="arena-kicker">ERROR 404 • ARENA NOT FOUND</span>
+  <h1 id="notFoundTitle" class="panel-heading" style="font-size: 28px; margin: 6px 0 10px;">This Page Has Left the Arena</h1>
+  <p style="margin: 0 auto 22px; max-width: 480px; color: var(--espresso); font-size: 14px;">
+    The link you followed may be outdated, moved, or mistyped. Jump back to the tournament homepage, browse all 8 events, or register for your squad.
+  </p>
+  <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+    <a href="/" class="btn btn-gold">← Back to Home</a>
+    <a href="/events" class="btn btn-maroon">Browse 8 Events</a>
+    <a href="/player/register" class="btn btn-ghost">Player Register</a>
+  </div>
+</section>
+{% endblock %}

@@ -1,7 +1,7 @@
 <div class="arena-stage-header">
   <div>
     <span class="arena-kicker">TRANSPARENT KNOCKOUT TREE GRAPH • {{ division_label(active_division or 'boys')|upper }} BRACKET (8 TEAMS)</span>
-    <h3>{{ event.name }} — {{ division_label(active_division or 'boys') }} Bracket</h3>
+    <h2>{{ event.name }} — {{ division_label(active_division or 'boys') }} Bracket</h2>
     <p>{{ event.subtitle }} — Click any team directly on the tree to view logos, player photos, details, stats &amp; PDF.</p>
   </div>
   <div class="arena-stage-actions">
@@ -46,10 +46,10 @@
                   {% if t %}
                   <button type="button" class="bt-team-btn" data-team-id="{{ t.id }}" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ t.id }}/stats">
                     <span style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
-                      {% if t.logo_url %}<img src="{{ t.logo_url }}" alt="" class="team-logo-xs" loading="lazy" />{% endif %}
+                      {% if t.logo_url %}<img src="{{ t.logo_url }}" alt="" class="team-logo-xs" width="18" height="18" decoding="async" loading="lazy" />{% endif %}
                       <span>{{ t.name }}</span>
                     </span>
-                    <span class="bt-stats-pill">View ▸</span>
+                    <span class="bt-stats-pill">View <span aria-hidden="true">▸</span></span>
                   </button>
                   {% else %}
                   <span class="bt-tbd">TBD</span>
@@ -71,10 +71,10 @@
                   {% if t %}
                   <button type="button" class="bt-team-btn" data-team-id="{{ t.id }}" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ t.id }}/stats">
                     <span style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
-                      {% if t.logo_url %}<img src="{{ t.logo_url }}" alt="" class="team-logo-xs" loading="lazy" />{% endif %}
+                      {% if t.logo_url %}<img src="{{ t.logo_url }}" alt="" class="team-logo-xs" width="18" height="18" decoding="async" loading="lazy" />{% endif %}
                       <span>{{ t.name }}</span>
                     </span>
-                    <span class="bt-stats-pill">View ▸</span>
+                    <span class="bt-stats-pill">View <span aria-hidden="true">▸</span></span>
                   </button>
                   {% else %}
                   <span class="bt-tbd">TBD</span>
@@ -99,10 +99,10 @@
                 {% if t %}
                 <button type="button" class="bt-team-btn" data-team-id="{{ t.id }}" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ t.id }}/stats">
                   <span style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
-                    {% if t.logo_url %}<img src="{{ t.logo_url }}" alt="" class="team-logo-xs" loading="lazy" />{% endif %}
+                    {% if t.logo_url %}<img src="{{ t.logo_url }}" alt="" class="team-logo-xs" width="18" height="18" decoding="async" loading="lazy" />{% endif %}
                     <span>{{ t.name }}</span>
                   </span>
-                  <span class="bt-stats-pill">Stats ▸</span>
+                  <span class="bt-stats-pill">Stats <span aria-hidden="true">▸</span></span>
                 </button>
                 {% else %}
                 <span class="bt-tbd">Winner Pending</span>
@@ -125,10 +125,10 @@
               {% if t %}
               <button type="button" class="bt-team-btn" data-team-id="{{ t.id }}" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ t.id }}/stats">
                 <span style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
-                  {% if t.logo_url %}<img src="{{ t.logo_url }}" alt="" class="team-logo-xs" loading="lazy" />{% endif %}
+                  {% if t.logo_url %}<img src="{{ t.logo_url }}" alt="" class="team-logo-xs" width="18" height="18" decoding="async" loading="lazy" />{% endif %}
                   <span>{{ t.name }}</span>
                 </span>
-                <span class="bt-stats-pill">Stats ▸</span>
+                <span class="bt-stats-pill">Stats <span aria-hidden="true">▸</span></span>
               </button>
               {% else %}
               <span class="bt-tbd">Finalist Pending</span>
@@ -142,15 +142,15 @@
       <div class="bt-col bt-col-champ">
         <div class="bt-col-head">Champion</div>
         <div class="champion-box">
-          <div class="crown">♛</div>
+          <div class="crown" aria-hidden="true">♛</div>
           {% if champion %}
-          <h4>{{ champion.name }}</h4>
+          <h3>{{ champion.name }}</h3>
           <p>Captain: {{ champion.captain or "-" }}</p>
           <button type="button" class="btn btn-gold btn-sm" data-team-id="{{ champion.id }}" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ champion.id }}/stats">
             Inspect Champion
           </button>
           {% else %}
-          <h4>To Be Crowned</h4>
+          <h3>To Be Crowned</h3>
           <p>Winner fills automatically after Final result.</p>
           {% endif %}
         </div>

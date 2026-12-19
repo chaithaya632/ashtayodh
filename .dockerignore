@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+!.env.example
+.dev_secret
+*.db
+*.db-*
+*.zip
+uploads/
+.venv/
+.vercel/
+.pytest_cache/
+__pycache__/
+*.pyc

@@ -5,7 +5,7 @@
 {% set max_events = max_events_per_player if max_events_per_player is defined else 3 %}
 <div class="section-header-bar glass-panel">
   <div>
-    <h2>Welcome, {{ player.full_name }}</h2>
+    <h1>Welcome, {{ player.full_name }}</h1>
     <p class="section-sub">Roll No: <strong>{{ player.roll_no }}</strong> • {{ player.year }} • {{ player.department }}</p>
   </div>
   <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
@@ -30,7 +30,7 @@
 
 <div class="split-2col">
   <div class="glass-panel" style="padding:20px;">
-    <h3 class="panel-heading">My Event Registrations &amp; Squads ({{ registrations|length }})</h3>
+    <h2 class="panel-heading">My Event Registrations &amp; Squads ({{ registrations|length }})</h2>
     <div class="glass-panel-inner unified-events-summary">
       <p class="unified-events-sub" style="margin-bottom:{% if registrations %}8px{% else %}0{% endif %};">
         <strong>Unified Player Account</strong> — All {{ registrations|length }} of {{ max_events }} allowed events appear here under one Roll Number (<strong>{{ player.roll_no }}</strong>)
@@ -51,7 +51,7 @@
         <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
           <div>
             <strong style="font-size:16px; color:var(--maroon);">{{ reg.event.name }} ({{ reg.gender|title }})</strong>
-            <div style="font-size:12.5px; color:var(--terracotta); font-weight:600;">Spec: {{ reg.player_spec }}</div>
+            <div style="font-size:12.5px; color:var(--terracotta-text); font-weight:600;">Spec: {{ reg.player_spec }}</div>
             {% if reg.secondary_spec %}
             <div style="font-size:12px;">Note: {{ reg.secondary_spec }}</div>
             {% endif %}
@@ -71,12 +71,13 @@
           {% if reg.team.vice_captain %}&nbsp;|&nbsp; <strong>Vice-Captain:</strong> {{ reg.team.vice_captain }}{% endif %}
         </div>
         {% if reg.team.players %}
+        {% set sorted_mates = sort_team_players(reg.team.players) if sort_team_players is defined else reg.team.players %}
         <div class="inspector-squad-list" style="margin-bottom:10px;">
-          {% for mate in reg.team.players %}
+          {% for mate in sorted_mates %}
           <div class="squad-chip">
             <div class="squad-chip-person">
               {% if mate.photo_url %}
-              <img src="{{ mate.photo_url }}" alt="{{ mate.full_name }}" class="player-avatar" loading="lazy" />
+              <img src="{{ mate.photo_url }}" alt="{{ mate.full_name }}" class="player-avatar" width="36" height="36" decoding="async" loading="lazy" />
               {% else %}
               <span class="player-avatar player-avatar-fallback" aria-hidden="true">{{ mate.full_name[:1]|upper }}</span>
               {% endif %}
@@ -104,7 +105,7 @@
   </div>
 
   <div class="glass-panel" style="padding:20px; align-self:start;">
-    <h3 class="panel-heading">Update Login Password</h3>
+    <h2 class="panel-heading">Update Login Password</h2>
     <p class="section-sub" style="margin-bottom:14px;">
       Your default password is your registered phone number. Optionally set a personal password below.
     </p>
@@ -115,8 +116,8 @@
         <input id="current_password" name="current_password" type="password" class="form-control" required />
       </div>
       <div class="form-field">
-        <label for="new_password">New Password (min 6 characters)</label>
-        <input id="new_password" name="new_password" type="password" minlength="6" class="form-control" required />
+        <label for="new_password">New Password (min 8 characters)</label>
+        <input id="new_password" name="new_password" type="password" minlength="8" class="form-control" required />
       </div>
       <button type="submit" class="btn btn-gold">Save New Password</button>
     </form>

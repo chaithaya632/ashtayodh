@@ -4,7 +4,7 @@
 {% block content %}
 <div class="section-header-bar glass-panel">
   <div>
-    <h2>Finance &amp; Expenses Ledger</h2>
+    <h1>Finance &amp; Expenses Ledger</h1>
     <p class="section-sub">
       Auto-calculated Total Budget, Spent &amp; Balance
       ({% if finance_is_public %}Publicly Visible{% else %}Admin Private Mode{% endif %})
@@ -22,7 +22,7 @@
   </div>
   <div class="kpi-card glass-panel">
     <div class="kpi-label">Total Spent</div>
-    <div class="kpi-value" style="color: var(--terracotta);">₹ {{ "{:,.2f}".format(summary.total_spent) }}</div>
+    <div class="kpi-value" style="color: var(--terracotta-text);">₹ {{ "{:,.2f}".format(summary.total_spent) }}</div>
   </div>
   <div class="kpi-card glass-panel">
     <div class="kpi-label">Available Balance</div>

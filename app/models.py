@@ -15,6 +15,7 @@ class AdminUser(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    session_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -85,7 +86,7 @@ class Team(Base):
     __tablename__ = "teams"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), nullable=False)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), nullable=False, index=True)
     division: Mapped[str] = mapped_column(String(16), nullable=False, default="boys")
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     captain: Mapped[str] = mapped_column(String(100), nullable=False, default="")
@@ -105,16 +106,19 @@ class Team(Base):
 
 class Match(Base):
     __tablename__ = "matches"
+    __table_args__ = (
+        UniqueConstraint("event_id", "division", "match_slot", name="uq_match_event_div_slot"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), nullable=False)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), nullable=False, index=True)
     division: Mapped[str] = mapped_column(String(16), nullable=False, default="boys")
     round_name: Mapped[str] = mapped_column(String(20), nullable=False)  # round1 | semi | final
     match_slot: Mapped[str] = mapped_column(String(20), nullable=False)  # R1_1..R1_4, SF_1, SF_2, FINAL
-    team1_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"), nullable=True)
-    team2_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"), nullable=True)
+    team1_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"), nullable=True, index=True)
+    team2_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"), nullable=True, index=True)
     score: Mapped[str] = mapped_column(String(100), nullable=False, default="")
-    winner_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"), nullable=True)
+    winner_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"), nullable=True, index=True)
 
     event: Mapped["Event"] = relationship(back_populates="matches")
 
@@ -146,6 +150,7 @@ class PlayerAccount(Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     issued_password: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     password_is_custom: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    session_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     registrations: Mapped[list["PlayerRegistration"]] = relationship(
@@ -159,13 +164,13 @@ class PlayerRegistration(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     account_id: Mapped[int] = mapped_column(
-        ForeignKey("player_accounts.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("player_accounts.id", ondelete="CASCADE"), nullable=False, index=True
     )
     event_id: Mapped[int] = mapped_column(
         ForeignKey("events.id", ondelete="CASCADE"), nullable=False
     )
     team_id: Mapped[int | None] = mapped_column(
-        ForeignKey("teams.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("teams.id", ondelete="SET NULL"), nullable=True, index=True
     )
     roll_no: Mapped[str] = mapped_column(String(40), nullable=False)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -175,7 +180,7 @@ class PlayerRegistration(Base):
     phone: Mapped[str] = mapped_column(String(30), nullable=False, default="")
     player_spec: Mapped[str] = mapped_column(String(120), nullable=False)
     secondary_spec: Mapped[str] = mapped_column(String(120), nullable=False, default="")
-    photo_url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    photo_url: Mapped[str] = mapped_column(String(500), nullable=False, default="", index=True)
     team_role: Mapped[str] = mapped_column(String(20), nullable=False, default="player")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

@@ -12,7 +12,7 @@
 
 <div class="section-header-bar glass-panel">
   <div>
-    <h2>Player Event Registration</h2>
+    <h1>Player Event Registration</h1>
     <p class="section-sub">
       {% if step == 1 %}
       Step 1 of 2: Choose <strong>Boys</strong> or <strong>Girls</strong> category, then pick 1 event directly or select up to {{ max_events }} events together.
@@ -113,7 +113,7 @@
                 </span>
                 <div class="event-card-top-right">
                   {% if already_reg %}
-                  <span class="pill-badge pill-badge-registered">Already Registered ✓</span>
+                  <span class="pill-badge pill-badge-registered">Already Registered <span aria-hidden="true">✓</span></span>
                   {% elif slots_left > 0 and not gender_mismatch %}
                   <label class="multi-ev-pick">
                     <input
@@ -208,7 +208,7 @@
 
     <div class="glass-panel-inner" style="padding:16px; margin-bottom:16px; display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
       {% if primary_reg.photo_url %}
-      <img src="{{ primary_reg.photo_url }}" alt="{{ primary_reg.full_name }}" class="player-avatar player-avatar-lg" />
+      <img src="{{ primary_reg.photo_url }}" alt="{{ primary_reg.full_name }}" class="player-avatar player-avatar-lg" width="56" height="56" decoding="async" />
       {% endif %}
       <div style="flex:1; min-width:220px;">
         <p style="margin:0 0 8px;"><strong>Year &amp; Department:</strong> {{ primary_reg.year }} • {{ primary_reg.department }}</p>
@@ -295,21 +295,30 @@
       enctype="multipart/form-data"
       class="form-grid"
     >
+      {% if player %}
+      <input type="hidden" name="csrf_token" value="{{ player_csrf_token }}" />
+      {% endif %}
       {% if is_multi_form %}
         {% for ev in events_to_render %}
         <input type="hidden" name="event_slugs" value="{{ ev.slug }}" />
         {% endfor %}
       {% endif %}
 
+      {% if has_locked_gender %}
       <div class="form-field" style="grid-column:1 / -1;">
-        <label>Tournament Category (Boys / Girls) *</label>
-        {% if has_locked_gender %}
+        <span class="form-legend">Tournament Category (Boys / Girls) *</span>
         <input type="hidden" name="gender" value="{{ locked_gender }}" />
         <div class="pill-badge pill-badge-gold">{{ locked_gender|title }} Division (Locked to Your Profile)</div>
-        {% elif allowed_genders|length == 1 %}
+      </div>
+      {% elif allowed_genders|length == 1 %}
+      <div class="form-field" style="grid-column:1 / -1;">
+        <span class="form-legend">Tournament Category (Boys / Girls) *</span>
         <input type="hidden" name="gender" value="{{ allowed_genders[0] }}" />
         <div class="pill-badge pill-badge-gold">{{ allowed_genders[0]|title }} Division Only (per Circular)</div>
-        {% else %}
+      </div>
+      {% else %}
+      <fieldset class="form-field form-fieldset" style="grid-column:1 / -1;">
+        <legend class="form-legend">Tournament Category (Boys / Girls) *</legend>
         <div class="gender-choice-row" style="margin-bottom:0;">
           {% for g in allowed_genders %}
           <label class="gender-choice-pill {% if form_data.get('gender', selected_gender) == g %}is-active{% endif %}">
@@ -324,8 +333,8 @@
           </label>
           {% endfor %}
         </div>
-        {% endif %}
-      </div>
+      </fieldset>
+      {% endif %}
 
       <div class="form-field">
         <label for="roll_no">College Roll Number *</label>
@@ -337,6 +346,7 @@
           value="{{ form_data.get('roll_no', player.roll_no if is_logged_player else '') }}"
           placeholder="e.g. 23KP1A0501"
           autocapitalize="characters"
+          spellcheck="false"
           {% if is_logged_player %}readonly{% endif %}
           required
         />
@@ -351,6 +361,7 @@
           class="form-control"
           value="{{ form_data.get('full_name', player.full_name if is_logged_player else '') }}"
           placeholder="Enter student full name"
+          autocomplete="name"
           required
         />
       </div>
@@ -386,7 +397,8 @@
           class="form-control"
           value="{{ form_data.get('phone', player.phone if is_logged_player else '') }}"
           placeholder="10-digit mobile number"
-          inputmode="tel"
+          inputmode="numeric"
+          maxlength="15"
           autocomplete="tel"
           {% if is_logged_player and player.phone %}readonly{% endif %}
           required
@@ -460,7 +472,7 @@
         </label>
         {% if has_existing_photo %}
         <div class="glass-panel-inner existing-photo-note">
-          <img src="{{ existing_photo_url }}" alt="Saved player profile photo" class="player-avatar player-avatar-lg" />
+          <img src="{{ existing_photo_url }}" alt="Saved player profile photo" class="player-avatar player-avatar-lg" width="56" height="56" decoding="async" />
           <div style="flex:1; min-width:200px;">
             <strong style="color:var(--maroon); font-size:13px;">Saved profile photo active</strong>
             <p style="margin:2px 0 0; font-size:12px;">
@@ -479,10 +491,11 @@
             {% if not has_existing_photo %}required{% endif %}
           />
           <div id="playerPhotoPreview" class="player-photo-preview" hidden>
-            <img id="playerPhotoPreviewImg" src="" alt="Selected player preview" class="player-avatar player-avatar-lg" />
+            <img id="playerPhotoPreviewImg" src="" alt="Selected player preview" class="player-avatar player-avatar-lg" width="56" height="56" decoding="async" />
           </div>
         </div>
-        <small style="font-size:11.5px; color:var(--espresso); opacity:0.85;">JPG, PNG, or WebP up to 5 MB.</small>
+        <small style="font-size:11.5px; color:var(--espresso); opacity:0.85;">JPG, PNG, or WebP up to {{ max_upload_mb|default('3.5', true) }} MB.</small>
+        <div id="playerPhotoError" class="ai-status-msg is-error" aria-live="polite" hidden></div>
       </div>
 
       <div style="grid-column:1 / -1; display:flex; gap:10px; flex-wrap:wrap; margin-top:4px;">

@@ -5,10 +5,10 @@
 <div class="section-header-bar glass-panel">
   <div style="display:flex; align-items:center; gap:12px;">
     {% if team.logo_url %}
-    <img src="{{ team.logo_url }}" alt="{{ team.name }} logo" class="team-logo-md" />
+    <img src="{{ team.logo_url }}" alt="{{ team.name }} logo" class="team-logo-md" width="44" height="44" decoding="async" />
     {% endif %}
     <div>
-      <h2>{{ team.name }}</h2>
+      <h1>{{ team.name }}</h1>
       <p class="section-sub">
         {{ event.name }} ({{ division_label(team.division) }}) • Captain: {{ team.captain or "TBD" }}
         {% if team.vice_captain %}• Vice-Captain: {{ team.vice_captain }}{% endif %}
@@ -24,7 +24,7 @@
 </div>
 
 <div class="glass-panel" style="padding: 24px; margin-bottom: 22px;">
-  <h3 class="panel-heading">Team Profile</h3>
+  <h2 class="panel-heading">Team Profile</h2>
   <p style="margin:0 0 12px; color:var(--espresso);">{{ team.details or "No details entered yet." }}</p>
   {% if team.stats %}
   <div style="display:flex; gap:12px; flex-wrap:wrap;">
@@ -37,7 +37,7 @@
 </div>
 
 <div class="glass-panel" style="padding: 24px;">
-  <h3 class="panel-heading">Registered Squad Roster ({{ team.players|length }})</h3>
+  <h2 class="panel-heading">Registered Squad Roster ({{ team.players|length }})</h2>
   {% include "partials/squad_roster_grid.html" %}
 </div>
 {% endblock %}

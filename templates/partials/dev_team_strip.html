@@ -21,14 +21,17 @@
     <article class="dev-card{% if dev.featured %} is-featured{% endif %}">
       <div class="dev-person-row">
         <img
-          src="{{ dev.photo_url }}"
+          src="{{ dev.photo_url }}{% if '?' not in dev.photo_url and dev.photo_url.startswith('/static/images/') %}?v=1{% endif %}"
           alt="{{ dev.name }} profile photo"
           class="dev-avatar{% if dev.featured %} is-featured{% endif %}"
+          width="54"
+          height="54"
+          decoding="async"
           loading="lazy"
         />
         <div style="min-width:0; flex:1;">
           <span class="dev-member-tag{% if dev.featured %} is-featured{% endif %}">{{ dev.badge }}</span>
-          <h5 class="dev-card-name">{{ dev.name }}</h5>
+          <h3 class="dev-card-name">{{ dev.name }}</h3>
           <div class="dev-card-role">{{ dev.role }}</div>
         </div>
       </div>
@@ -74,15 +77,18 @@
       title="Open CRACKIT AI (crackit.talariharsha.in)"
     >
       <img
-        src="/static/images/crackit-business-card.webp"
+        src="/static/images/crackit-business-card.webp?v=1"
         alt="CRACKIT AI — Talari Harsha Vardhan Babu Official Business Card"
         class="dev-business-card-thumb"
+        width="1024"
+        height="576"
+        decoding="async"
         loading="lazy"
       />
     </a>
     <div class="dev-business-card-copy">
       <span class="dev-member-tag is-featured">Official Studio &amp; Brand Card</span>
-      <h4>CRACKIT AI — Intelligent Brand Architecture &amp; Web Engineering</h4>
+      <h3>CRACKIT AI — Intelligent Brand Architecture &amp; Web Engineering</h3>
       <p>
         Built together by our 2-member engineering team (Hyderabad • Mumbai • Remote). Visit both main platforms below to explore AI solutions, creative direction, and full-stack security engineering.
       </p>

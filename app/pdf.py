@@ -62,6 +62,14 @@ def build_team_stats_pdf(
         spaceBefore=8,
         spaceAfter=6,
     )
+    cell_style = ParagraphStyle(
+        "TableCell",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=8.5,
+        leading=10.5,
+        textColor=espresso,
+    )
 
     story = [
         Paragraph("ASHTAYODH — NRI College Intra Mural Portal", title_style),
@@ -93,17 +101,17 @@ def build_team_stats_pdf(
 
     team_rows = [
         ["Field", "Value"],
-        ["Team Name", escape(team.name)],
-        ["Category", escape(division_label(team.division))],
-        ["Captain", escape(team.captain or "-")],
-        ["Vice-Captain", escape(team.vice_captain or "-")],
-        ["Team Details", Paragraph(escape(team.details or "-"), styles["Normal"])],
+        ["Team Name", Paragraph(escape(team.name), cell_style)],
+        ["Category", Paragraph(escape(division_label(team.division)), cell_style)],
+        ["Captain", Paragraph(escape(team.captain or "-"), cell_style)],
+        ["Vice-Captain", Paragraph(escape(team.vice_captain or "-"), cell_style)],
+        ["Team Details", Paragraph(escape(team.details or "-"), cell_style)],
         ["Squad Players", str(len(team.players))],
         ["Matches Played", str(played)],
         ["Won", str(won)],
         ["Lost", str(lost)],
         ["Points", str(points)],
-        ["Additional Metrics", Paragraph(extra_text, styles["Normal"])],
+        ["Additional Metrics", Paragraph(extra_text, cell_style)],
     ]
     t1 = Table(team_rows, colWidths=[52 * mm, 120 * mm])
     t1.setStyle(
@@ -132,8 +140,8 @@ def build_team_stats_pdf(
         top_rows.append(
             [
                 str(idx),
-                escape(row_team.name),
-                escape(row_team.captain or "-"),
+                Paragraph(escape(row_team.name), cell_style),
+                Paragraph(escape(row_team.captain or "-"), cell_style),
                 str(entry["played"]),
                 str(entry["won"]),
                 str(entry["lost"]),
@@ -167,11 +175,11 @@ def build_team_stats_pdf(
         for p in sort_team_players(team.players):
             squad_rows.append(
                 [
-                    escape(p.roll_no),
-                    escape(p.full_name),
-                    escape(f"{p.year} • {p.department}"),
-                    escape(role_labels.get(p.team_role, "Player")),
-                    Paragraph(escape(p.player_spec), styles["Normal"]),
+                    Paragraph(escape(p.roll_no), cell_style),
+                    Paragraph(escape(p.full_name), cell_style),
+                    Paragraph(escape(f"{p.year} • {p.department}"), cell_style),
+                    Paragraph(escape(role_labels.get(p.team_role, "Player")), cell_style),
+                    Paragraph(escape(p.player_spec), cell_style),
                 ]
             )
         t3 = Table(squad_rows, colWidths=[28 * mm, 42 * mm, 32 * mm, 24 * mm, 46 * mm])

@@ -1,6 +1,12 @@
 import io
+import logging
+import re
 import uuid
+import warnings
+from functools import lru_cache
 from pathlib import Path
+
+import anyio
 from fastapi import HTTPException, UploadFile, status
 import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -8,6 +14,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from app.config import (
     ALLOWED_IMAGE_EXTENSIONS,
     MAX_UPLOAD_BYTES,
+    MAX_UPLOAD_MB_LABEL,
     R2_ACCESS_KEY_ID,
     R2_BUCKET_NAME,
     R2_ENDPOINT_URL,
@@ -21,9 +28,18 @@ from app.config import (
     USE_SUPABASE_STORAGE,
 )
 
+_logger = logging.getLogger(__name__)
+
+MAX_IMAGE_WIDTH = 8000
+MAX_IMAGE_HEIGHT = 8000
+MAX_IMAGE_PIXELS = 25_000_000
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+
+_STORAGE_KEY_RE = re.compile(r"^[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*/[0-9a-f]{32}\.webp$")
 _supabase_bucket_ready = False
 
 
+@lru_cache(maxsize=1)
 def _get_r2_client():
     import boto3
 
@@ -43,24 +59,86 @@ def _supabase_headers() -> dict[str, str]:
     }
 
 
-async def _ensure_supabase_bucket(client: httpx.AsyncClient) -> None:
+def _sanitize_subdir(subdir: str) -> str:
+    parts: list[str] = []
+    for seg in (subdir or "").replace("\\", "/").split("/"):
+        if not seg or seg in (".", ".."):
+            continue
+        clean = re.sub(r"[^a-z0-9_-]", "", seg.lower())
+        if clean:
+            parts.append(clean)
+    return "/".join(parts) or "general"
+
+
+async def _ensure_supabase_bucket(client: httpx.AsyncClient, force: bool = False) -> None:
     global _supabase_bucket_ready
-    if _supabase_bucket_ready or not USE_SUPABASE_STORAGE:
+    if (_supabase_bucket_ready and not force) or not USE_SUPABASE_STORAGE:
         return
     try:
         resp = await client.get(
             f"{SUPABASE_URL}/storage/v1/bucket/{SUPABASE_STORAGE_BUCKET}",
             headers=_supabase_headers(),
         )
+        if resp.status_code == 200:
+            _supabase_bucket_ready = True
+            return
         if resp.status_code == 404:
-            await client.post(
+            create_resp = await client.post(
                 f"{SUPABASE_URL}/storage/v1/bucket",
                 headers={**_supabase_headers(), "Content-Type": "application/json"},
                 json={"id": SUPABASE_STORAGE_BUCKET, "name": SUPABASE_STORAGE_BUCKET, "public": True},
             )
-    except Exception:
-        pass
-    _supabase_bucket_ready = True
+            if create_resp.status_code in (200, 201, 409):
+                _supabase_bucket_ready = True
+                return
+            _logger.warning(
+                "Supabase bucket create returned HTTP %s for %s",
+                create_resp.status_code,
+                SUPABASE_STORAGE_BUCKET,
+            )
+        else:
+            _logger.warning(
+                "Supabase bucket check returned HTTP %s for %s",
+                resp.status_code,
+                SUPABASE_STORAGE_BUCKET,
+            )
+    except Exception as exc:
+        _logger.warning("Supabase bucket check failed for %s: %s", SUPABASE_STORAGE_BUCKET, exc)
+    _supabase_bucket_ready = False
+
+
+def _validate_image_dimensions(width: int, height: int) -> None:
+    if width <= 0 or height <= 0:
+        raise ValueError("Invalid image dimensions.")
+    if width > MAX_IMAGE_WIDTH or height > MAX_IMAGE_HEIGHT or (width * height) > MAX_IMAGE_PIXELS:
+        raise Image.DecompressionBombError(
+            f"Image dimensions ({width}x{height}) exceed allowed limit."
+        )
+
+
+def _process_image_bytes(raw_bytes: bytes, max_dim: tuple[int, int], webp_quality: int) -> bytes:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            _validate_image_dimensions(*img.size)
+            img.verify()
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            _validate_image_dimensions(*img.size)
+            normalized = ImageOps.exif_transpose(img).convert("RGB")
+            normalized.thumbnail(max_dim, Image.Resampling.LANCZOS)
+            out_buf = io.BytesIO()
+            normalized.save(out_buf, format="WEBP", quality=webp_quality, method=4)
+            return out_buf.getvalue()
+
+
+def _put_r2_object(key: str, body: bytes) -> None:
+    _get_r2_client().put_object(
+        Bucket=R2_BUCKET_NAME,
+        Key=key,
+        Body=body,
+        ContentType="image/webp",
+        CacheControl="public, max-age=31536000, immutable",
+    )
 
 
 async def save_uploaded_image(upload: UploadFile, subdir: str = "general") -> str:
@@ -82,43 +160,40 @@ async def save_uploaded_image(upload: UploadFile, subdir: str = "general") -> st
     if len(raw_bytes) > MAX_UPLOAD_BYTES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Image exceeds the 5 MB size limit.",
+            detail=f"Image exceeds the {MAX_UPLOAD_MB_LABEL} MB size limit.",
         )
 
-    is_avatar_or_logo = subdir in ("players", "logos")
+    safe_subdir = _sanitize_subdir(subdir)
+    is_avatar_or_logo = safe_subdir in ("players", "logos")
     max_dim = (600, 600) if is_avatar_or_logo else (1600, 1600)
     webp_quality = 82 if is_avatar_or_logo else 85
 
     try:
-        with Image.open(io.BytesIO(raw_bytes)) as img:
-            img.verify()
-        with Image.open(io.BytesIO(raw_bytes)) as img:
-            normalized = ImageOps.exif_transpose(img).convert("RGB")
-            normalized.thumbnail(max_dim, Image.Resampling.LANCZOS)
-            out_buf = io.BytesIO()
-            normalized.save(out_buf, format="WEBP", quality=webp_quality, method=4)
-            clean_bytes = out_buf.getvalue()
+        clean_bytes = await anyio.to_thread.run_sync(
+            _process_image_bytes, raw_bytes, max_dim, webp_quality
+        )
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Image resolution is too large (max 8000x8000 px / 25 MP).",
+        ) from exc
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or corrupted image file.",
         ) from exc
 
-    safe_subdir = "".join(c for c in subdir if c.isalnum() or c in {"-", "_"}) or "general"
     key = f"{safe_subdir}/{uuid.uuid4().hex}.webp"
 
     if USE_R2_STORAGE:
-        client = _get_r2_client()
-        client.put_object(
-            Bucket=R2_BUCKET_NAME,
-            Key=key,
-            Body=clean_bytes,
-            ContentType="image/webp",
-            CacheControl="public, max-age=31536000, immutable",
-        )
-        if R2_PUBLIC_URL:
-            return f"{R2_PUBLIC_URL}/{key}"
-        return f"/uploads/{key}"
+        if not R2_PUBLIC_URL:
+            _logger.critical("R2 storage is configured without R2_PUBLIC_URL; refusing upload.")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Image storage is misconfigured. Please contact the administrator.",
+            )
+        await anyio.to_thread.run_sync(_put_r2_object, key, clean_bytes)
+        return f"{R2_PUBLIC_URL}/{key}"
 
     if USE_SUPABASE_STORAGE:
         object_url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_STORAGE_BUCKET}/{key}"
@@ -133,17 +208,19 @@ async def save_uploaded_image(upload: UploadFile, subdir: str = "general") -> st
                 await _ensure_supabase_bucket(client)
             resp = await client.post(object_url, headers=upload_headers, content=clean_bytes)
             if resp.status_code == 404:
-                await _ensure_supabase_bucket(client)
+                await _ensure_supabase_bucket(client, force=True)
                 resp = await client.post(object_url, headers=upload_headers, content=clean_bytes)
             if resp.status_code not in (200, 201):
+                _logger.warning("Supabase upload failed with HTTP %s for %s", resp.status_code, key)
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
                     detail="Could not store uploaded photo right now. Please try again.",
                 )
         return f"{SUPABASE_URL}/storage/v1/object/public/{SUPABASE_STORAGE_BUCKET}/{key}"
 
-    target_path = (UPLOAD_DIR / key).resolve()
-    if not str(target_path).startswith(str(UPLOAD_DIR.resolve())):
+    upload_root = UPLOAD_DIR.resolve()
+    target_path = (upload_root / key).resolve()
+    if not target_path.is_relative_to(upload_root):
         raise HTTPException(status_code=400, detail="Invalid upload path.")
     target_path.parent.mkdir(parents=True, exist_ok=True)
     target_path.write_bytes(clean_bytes)
@@ -158,24 +235,43 @@ def delete_stored_image(image_path: str) -> None:
         supa_prefix = f"{SUPABASE_URL}/storage/v1/object/public/{SUPABASE_STORAGE_BUCKET}/"
         if image_path.startswith(supa_prefix):
             key = image_path.removeprefix(supa_prefix)
+            if not _STORAGE_KEY_RE.fullmatch(key):
+                _logger.warning("Skipping Supabase delete for invalid key format.")
+                return
             try:
                 httpx.delete(
                     f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_STORAGE_BUCKET}/{key}",
                     headers=_supabase_headers(),
                     timeout=10,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.warning("Supabase image delete failed for %s: %s", key, exc)
+            return
+    if USE_R2_STORAGE and R2_PUBLIC_URL:
+        r2_prefix = f"{R2_PUBLIC_URL}/"
+        if image_path.startswith(r2_prefix):
+            key = image_path.removeprefix(r2_prefix)
+            if not _STORAGE_KEY_RE.fullmatch(key):
+                _logger.warning("Skipping R2 delete for invalid key format.")
+                return
+            try:
+                _get_r2_client().delete_object(Bucket=R2_BUCKET_NAME, Key=key)
+            except Exception as exc:
+                _logger.warning("R2 image delete failed for %s: %s", key, exc)
             return
     if not image_path.startswith("/uploads/"):
         return
     rel = image_path.removeprefix("/uploads/")
     if USE_R2_STORAGE:
+        if not _STORAGE_KEY_RE.fullmatch(rel):
+            _logger.warning("Skipping R2 delete for invalid legacy key format.")
+            return
         try:
             _get_r2_client().delete_object(Bucket=R2_BUCKET_NAME, Key=rel)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("R2 image delete failed for %s: %s", rel, exc)
         return
-    candidate = (UPLOAD_DIR / rel).resolve()
-    if str(candidate).startswith(str(UPLOAD_DIR.resolve())) and candidate.is_file():
+    upload_root = UPLOAD_DIR.resolve()
+    candidate = (upload_root / rel).resolve()
+    if candidate.is_relative_to(upload_root) and candidate.is_file():
         candidate.unlink(missing_ok=True)

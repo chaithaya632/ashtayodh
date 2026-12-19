@@ -1463,8 +1463,8 @@ def test_phone_number_player_passwords_normalization_reset_and_sync(client: Test
         db.commit()
 
     no_pw_login = client.post("/player/login", data={"roll_no": "23MLT402", "password": "any"})
-    assert no_pw_login.status_code == 403
-    assert "no login password is set yet" in no_pw_login.text
+    assert no_pw_login.status_code == 401
+    assert "Invalid Roll Number or password." in no_pw_login.text
 
     fallback_reset = client.post(
         f"/admin/players/{reg2_id}/regenerate-password",
@@ -2146,13 +2146,31 @@ def test_multi_event_account_takeover_and_phone_validation(client: TestClient):
             follow_redirects=False,
         )
         assert login_custom.status_code == 303
-        authed_reg = _register_player(
+        # Logged-in registration POST without player csrf_token is rejected (403)
+        missing_csrf = _register_player(
             authed_client,
             event_slug="volleyball",
             roll_no="23SEC101",
             full_name="Anil Kumar",
             phone="9876543210",
             player_spec="Setter",
+        )
+        assert missing_csrf.status_code == 403
+        p_form = authed_client.get("/player/register/volleyball")
+        p_csrf = re.search(r'name="csrf_token"\s+value="([^"]+)"', p_form.text).group(1)
+        authed_reg = authed_client.post(
+            "/player/register/volleyball",
+            data={
+                "csrf_token": p_csrf,
+                "gender": "boys",
+                "roll_no": "23SEC101",
+                "full_name": "Anil Kumar",
+                "year": "B.Sc. 2nd Year",
+                "department": "B.Sc. (MLT)",
+                "phone": "9876543210",
+                "player_spec": "Setter",
+            },
+            files={"photo": ("23SEC101.png", _sample_png_bytes(), "image/png")},
         )
         assert authed_reg.status_code == 201
 
@@ -2334,7 +2352,7 @@ def test_password_limits_corrupt_hashes_and_session_invalidation(client: TestCli
         acc = db.query(PlayerAccount).filter_by(roll_no="23SESS01").one()
         acc.password_hash = ""
         db.commit()
-    assert client.post("/player/login", data={"roll_no": "23SESS01", "password": "9876502201"}).status_code == 403
+    assert client.post("/player/login", data={"roll_no": "23SESS01", "password": "9876502201"}).status_code == 401
 
 
 def test_rate_limiter_spoofed_ip_and_account_throttling(
@@ -2387,7 +2405,7 @@ def test_rate_limiter_spoofed_ip_and_account_throttling(
     )
     assert throttled_spoof.status_code == 429
 
-    # 3. Distributed brute-force across 15 distinct x-vercel-forwarded-for IPs triggers account_login_rate_limiter (429)
+    # 3. Distributed bad logins from other IPs do NOT globally lock out legitimate user at a different IP
     assert _register_player(client, roll_no="23RAT002", full_name="Rate Two", phone="9876503102").status_code == 201
     for i in range(15):
         r = client.post(
@@ -2396,12 +2414,14 @@ def test_rate_limiter_spoofed_ip_and_account_throttling(
             headers={"x-vercel-forwarded-for": f"203.0.113.{i + 1}"},
         )
         assert r.status_code == 401
-    throttled_distributed = client.post(
-        "/player/login",
-        data={"roll_no": "23RAT002", "password": "9876503102"},
-        headers={"x-vercel-forwarded-for": "203.0.113.16"},
-    )
-    assert throttled_distributed.status_code == 429
+    with TestClient(app) as legit_client:
+        legit_other_ip = legit_client.post(
+            "/player/login",
+            data={"roll_no": "23RAT002", "password": "9876503102"},
+            headers={"x-vercel-forwarded-for": "203.0.113.16"},
+            follow_redirects=False,
+        )
+        assert legit_other_ip.status_code == 303
 
     # 4. Distributed wrong-phone guessing on 2nd-event registration also triggers 429 after 15 attempts
     assert _register_player(client, roll_no="23RAT003", full_name="Rate Three", phone="9876503103").status_code == 201
@@ -2948,7 +2968,7 @@ def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client:
         assert reg_step1_authed.status_code == 200
         assert "Signed in as <strong>Kiran Chowdary</strong>" in reg_step1_authed.text
         assert "<strong>2 / 3</strong> Events Registered" in reg_step1_authed.text
-        assert reg_step1_authed.text.count("Already Registered ✓") == 2
+        assert len(re.findall(r"Already Registered\s*<span[^>]*>✓</span>", reg_step1_authed.text)) == 2
 
         # Logged-in Step 2 for 3rd event pre-fills profile + reuses saved photo without re-uploading!
         reg_ath_form = p_client.get("/player/register/athletics")
@@ -2957,10 +2977,12 @@ def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client:
         assert 'value="9876508001"' in reg_ath_form.text
         assert "Saved profile photo active" in reg_ath_form.text
         assert 'required' not in reg_ath_form.text.split('id="photo"')[1].split('>')[0]
+        p_csrf = re.search(r'name="csrf_token"\s+value="([^"]+)"', reg_ath_form.text).group(1)
 
         ok_3rd = p_client.post(
             "/player/register/athletics",
             data={
+                "csrf_token": p_csrf,
                 "gender": "boys",
                 "roll_no": "23MLT801",
                 "full_name": "Kiran Chowdary",
@@ -2986,6 +3008,7 @@ def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client:
         blocked_4th = p_client.post(
             "/player/register/chess",
             data={
+                "csrf_token": p_csrf,
                 "gender": "boys",
                 "roll_no": "23MLT801",
                 "full_name": "Kiran Chowdary",

@@ -15,7 +15,7 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: ADMIN_USERNAME
-        value: admin
+        value: Charan
       - key: ADMIN_PASSWORD
         sync: false
       - key: R2_ENDPOINT_URL

@@ -4,7 +4,7 @@
 {% block content %}
 <div class="section-header-bar glass-panel">
   <div>
-    <h2>All 8 Events — {{ festival_title }}</h2>
+    <h1>All 8 Events — {{ festival_title }}</h1>
     <p class="section-sub">Each event hosts 8 teams and a 3-round knockout bracket (Round 1 → Semi-finals → Final).</p>
   </div>
   {% if admin %}
@@ -14,7 +14,7 @@
 
 <div class="events-grid-8">
   {% for ev in events %}
-  {% set b = event_brackets.get(ev.slug) %}
+  {% set b = event_brackets.get(ev.slug) if (event_brackets is defined and event_brackets) else none %}
   <a href="/events/{{ ev.slug }}" class="event-card glass-panel">
     <div>
       <span class="event-card-index">Event {{ loop.index }}</span>

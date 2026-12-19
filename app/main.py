@@ -1,24 +1,42 @@
 import hmac
 import json
+import logging
 import math
 import re
 import threading
 from contextlib import asynccontextmanager
 from typing import Annotated
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit
+from xml.sax.saxutils import escape as xml_escape
 
 import anyio
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.datastructures import UploadFile as StarletteUploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.ai_enhance import AIConfigMissingError, AIProviderError, enhance_tab_content
-from app.config import IS_HTTPS, IS_PRODUCTION, STATIC_DIR, TEMPLATES_DIR, UPLOAD_DIR, USE_R2_STORAGE
+from app.config import (
+    CANONICAL_BASE_URL,
+    DISABLE_DOCS,
+    GOOGLE_SITE_VERIFICATION,
+    IS_HTTPS,
+    MAX_UPLOAD_MB_LABEL,
+    R2_PUBLIC_URL,
+    STATIC_DIR,
+    SUPABASE_URL,
+    TEMPLATES_DIR,
+    UPLOAD_DIR,
+    USE_R2_STORAGE,
+    USE_SUPABASE_STORAGE,
+)
 from app.database import Base, SessionLocal, engine, get_db
 from app.models import (
     AdminUser,
@@ -60,6 +78,7 @@ from app.security import (
     require_player,
     slugify,
     verify_csrf,
+    verify_dummy_password,
     verify_password,
 )
 from app.services import (
@@ -102,8 +121,40 @@ from app.services import (
 from app.storage import delete_stored_image, save_uploaded_image
 
 
+_logger = logging.getLogger(__name__)
 _db_initialized = False
 _db_init_lock = threading.Lock()
+
+_DEFAULT_META_DESCRIPTION = (
+    "ASHTAYODH — Official Intra Mural Tournament portal of NRI College of Allied Health Care "
+    "Sciences & Medical Laboratory Sciences, Chinakakani, Guntur Dist. (A.P.). View fixtures, "
+    "team stats, player registrations, and festival finance."
+)
+
+
+def _build_csp_header() -> str:
+    img_origins = ["'self'", "data:"]
+    for raw_url in (R2_PUBLIC_URL, SUPABASE_URL):
+        if raw_url:
+            parts = urlsplit(raw_url)
+            if parts.scheme in ("http", "https") and parts.netloc:
+                origin = f"{parts.scheme}://{parts.netloc}"
+                if origin not in img_origins:
+                    img_origins.append(origin)
+    return (
+        "default-src 'self'; "
+        f"img-src {' '.join(img_origins)}; "
+        "media-src 'self'; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        "script-src 'self' 'unsafe-inline'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self';"
+    )
+
+
+_CSP_HEADER = _build_csp_header()
 
 
 def _ensure_db_initialized() -> None:
@@ -113,19 +164,21 @@ def _ensure_db_initialized() -> None:
     with _db_init_lock:
         if _db_initialized:
             return
+        is_sqlite = engine.url.drivername.startswith("sqlite")
         fast_ready = False
         unprotected: list[str] = []
         try:
             with engine.connect() as conn:
                 has_event = conn.execute(text("SELECT id FROM events LIMIT 1")).first()
+                conn.execute(text("SELECT session_version FROM admins LIMIT 1"))
                 conn.execute(text("SELECT vice_captain, division, logo_url FROM teams LIMIT 1"))
                 conn.execute(text("SELECT division FROM matches LIMIT 1"))
-                conn.execute(text("SELECT gender FROM player_accounts LIMIT 1"))
+                conn.execute(text("SELECT gender, session_version FROM player_accounts LIMIT 1"))
                 conn.execute(text("SELECT photo_url, gender FROM player_registrations LIMIT 1"))
                 cat_row = conn.execute(
                     text("SELECT value FROM site_settings WHERE key = 'catalog_version' LIMIT 1")
                 ).first()
-                if not engine.url.drivername.startswith("sqlite"):
+                if not is_sqlite:
                     tbl_list = ", ".join(f"'{t}'" for t in APP_PUBLIC_TABLES)
                     unprotected = list(
                         conn.execute(
@@ -145,15 +198,34 @@ def _ensure_db_initialized() -> None:
             enable_rls_on_tables(engine, unprotected)
 
         if not fast_ready:
-            Base.metadata.create_all(bind=engine)
-            ensure_schema_columns(engine)
-            with SessionLocal() as db:
-                try:
-                    seed_initial_data(db)
-                except IntegrityError:
-                    db.rollback()
-            with SessionLocal() as db:
-                sync_circular_catalog(db)
+            lock_conn = None
+            lock_held = False
+            try:
+                if not is_sqlite:
+                    lock_conn = engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+                    lock_conn.execute(text("SET lock_timeout = '5000'"))
+                    lock_conn.execute(text("SELECT pg_advisory_lock(80417200)"))
+                    lock_held = True
+                Base.metadata.create_all(bind=engine)
+                ensure_schema_columns(engine)
+                with SessionLocal() as db:
+                    try:
+                        seed_initial_data(db)
+                    except IntegrityError:
+                        db.rollback()
+                with SessionLocal() as db:
+                    sync_circular_catalog(db)
+            except Exception as exc:
+                _logger.warning("Database initialization encountered an error: %s", exc)
+                raise
+            finally:
+                if lock_conn is not None:
+                    if lock_held:
+                        try:
+                            lock_conn.execute(text("SELECT pg_advisory_unlock(80417200)"))
+                        except Exception as unlock_exc:
+                            _logger.warning("Could not release advisory lock: %s", unlock_exc)
+                    lock_conn.close()
         _db_initialized = True
 
 
@@ -165,16 +237,43 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="ASHTAYODH — NRI College Events & Finance Portal",
-    docs_url=None if IS_PRODUCTION else "/docs",
-    redoc_url=None,
+    docs_url=None if DISABLE_DOCS else "/docs",
+    openapi_url=None if DISABLE_DOCS else "/openapi.json",
+    redoc_url=None if DISABLE_DOCS else "/redoc",
     lifespan=lifespan,
 )
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-if not USE_R2_STORAGE:
+if not USE_R2_STORAGE and not USE_SUPABASE_STORAGE:
     app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+
+@app.exception_handler(StarletteHTTPException)
+async def custom_http_exception_handler(request: Request, exc: StarletteHTTPException):
+    path = request.url.path
+    if exc.status_code == 404 and not (path.startswith("/api/") or path.startswith("/partials/")):
+        if (TEMPLATES_DIR / "404.html").is_file():
+            try:
+                with SessionLocal() as db:
+                    admin = get_current_admin(request, db)
+                    ctx = _base_context(request, db, admin)
+                    ctx.update({"active_slug": "", "detail": str(exc.detail or "Page not found.")})
+                    return templates.TemplateResponse(request, "404.html", ctx, status_code=404)
+            except Exception as render_exc:
+                _logger.warning("Could not render 404 template: %s", render_exc)
+        return HTMLResponse(
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'/>"
+            "<title>404 — Not Found | ASHTAYODH</title></head>"
+            "<body style='font-family:sans-serif;text-align:center;padding:48px;'>"
+            "<h1>404 — Page Not Found</h1>"
+            "<p>The requested page could not be found.</p>"
+            "<p><a href='/'>Return to ASHTAYODH Home</a></p></body></html>",
+            status_code=404,
+        )
+    return await http_exception_handler(request, exc)
 
 
 @app.middleware("http")
@@ -184,7 +283,18 @@ async def security_headers_middleware(request: Request, call_next):
     if not is_static and not _db_initialized:
         await anyio.to_thread.run_sync(_ensure_db_initialized)
     response: Response = await call_next(request)
-    if is_static and response.status_code == 200:
+    has_session_cookie = bool(
+        request.cookies.get(SESSION_COOKIE_NAME) or request.cookies.get(PLAYER_COOKIE_NAME)
+    )
+    is_private_path = (
+        path.startswith("/admin")
+        or path.startswith("/player")
+        or path.startswith("/finance")
+        or path.startswith("/api/finance")
+        or path.startswith("/tabs")
+        or path.startswith("/api/tabs")
+    )
+    if is_static and response.status_code in (200, 206):
         if "v=" in request.url.query:
             response.headers.setdefault(
                 "Cache-Control",
@@ -195,26 +305,99 @@ async def security_headers_middleware(request: Request, call_next):
                 "Cache-Control",
                 "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800",
             )
-    elif path.startswith("/admin") or path.startswith("/player"):
-        response.headers.setdefault("Cache-Control", "private, no-store")
+    elif has_session_cookie or is_private_path:
+        response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; "
-        "img-src 'self' data: https:; "
-        "media-src 'self'; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-        "font-src 'self' https://fonts.gstatic.com; "
-        "script-src 'self' 'unsafe-inline'; "
-        "frame-ancestors 'none'; "
-        "base-uri 'self'; "
-        "form-action 'self';"
-    )
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    if IS_HTTPS:
+        response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
+    response.headers["Content-Security-Policy"] = _CSP_HEADER
     return response
 
 
+@app.get("/robots.txt", response_class=PlainTextResponse)
+def robots_txt():
+    body = (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /admin\n"
+        "Disallow: /player/dashboard\n"
+        "Disallow: /api/\n"
+        "Disallow: /partials/\n\n"
+        f"Sitemap: {CANONICAL_BASE_URL}/sitemap.xml\n"
+    )
+    return PlainTextResponse(content=body)
+
+
+@app.get("/sitemap.xml")
+def sitemap_xml(db: Session = Depends(get_db)):
+    paths = ["/", "/events", "/developers", "/player/register"]
+    if is_finance_public(db):
+        paths.append("/finance")
+    for slug in db.scalars(select(Event.slug).order_by(Event.display_order, Event.id)).all():
+        paths.append(f"/events/{slug}")
+    for tab_slug in db.scalars(
+        select(Tab.slug)
+        .where(Tab.is_public.is_(True), Tab.is_fixed.is_(False))
+        .order_by(Tab.display_order, Tab.id)
+    ).all():
+        paths.append(f"/tabs/{tab_slug}")
+
+    urls_xml = "".join(
+        f"<url><loc>{xml_escape(CANONICAL_BASE_URL + p)}</loc></url>" for p in paths
+    )
+    xml_body = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f"{urls_xml}"
+        "</urlset>"
+    )
+    return Response(content=xml_body, media_type="application/xml")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon_ico():
+    icon_path = STATIC_DIR / "images" / "favicon.ico"
+    if not icon_path.is_file():
+        raise HTTPException(status_code=404, detail="Favicon not found.")
+    return FileResponse(icon_path, media_type="image/x-icon")
+
+
 _SLOT_ORDER = {slot: idx for idx, (_, slot) in enumerate(BRACKET_SLOTS)}
+
+
+def _bound_int(value: int, lo: int = 0, hi: int = 1_000_000) -> int:
+    return max(lo, min(hi, int(value)))
+
+
+def _sanitize_notice(value: str, max_len: int = 240) -> str:
+    return re.sub(r"[\r\n\t]+", " ", value or "").strip()[:max_len]
+
+
+def _load_event_with_bracket_data(db: Session, slug: str) -> Event | None:
+    return db.scalars(
+        select(Event)
+        .where(Event.slug == slug)
+        .options(
+            selectinload(Event.teams).selectinload(Team.stats),
+            selectinload(Event.teams).selectinload(Team.players),
+            selectinload(Event.matches),
+        )
+    ).first()
+
+
+def _lightweight_event_brackets(events: list[Event]) -> dict[str, dict]:
+    brackets: dict[str, dict] = {}
+    for ev in events:
+        allowed = allowed_bracket_divisions_for_event(ev.slug)
+        brackets[ev.slug] = {
+            "allowed_divisions": allowed,
+            "active_division": allowed[0] if allowed else "boys",
+        }
+    return brackets
 
 
 def _build_event_bracket_context(
@@ -222,15 +405,21 @@ def _build_event_bracket_context(
     event: Event,
     preloaded: bool = False,
     division: str | None = None,
+    allow_write: bool = False,
 ) -> dict:
     div = normalize_bracket_division(division, event.slug)
     allowed_divisions = allowed_bracket_divisions_for_event(event.slug)
     div_teams = [t for t in event.teams if getattr(t, "division", "boys") == div]
     div_matches = [m for m in event.matches if getattr(m, "division", "boys") == div]
-    if preloaded and len(div_matches) == len(BRACKET_SLOTS):
+    if allow_write:
+        matches = sync_bracket_advancement(db, event.id, division=div)
+    elif preloaded:
         matches = sorted(div_matches, key=lambda m: _SLOT_ORDER.get(m.match_slot, 99))
     else:
-        matches = sync_bracket_advancement(db, event.id, division=div)
+        rows = db.scalars(
+            select(Match).where(Match.event_id == event.id, Match.division == div)
+        ).all()
+        matches = sorted(rows, key=lambda m: _SLOT_ORDER.get(m.match_slot, 99))
     teams_by_id = {t.id: t for t in div_teams}
     by_slot = {m.match_slot: m for m in matches}
     semi_team_ids = get_semi_final_team_ids_from_matches(matches)
@@ -280,16 +469,8 @@ def _base_context(
             continue
         visible_tabs.append(tab)
 
-    events_nav = db.scalars(
-        select(Event)
-        .options(
-            selectinload(Event.teams).selectinload(Team.stats),
-            selectinload(Event.teams).selectinload(Team.players),
-            selectinload(Event.matches),
-        )
-        .order_by(Event.display_order, Event.id)
-    ).all()
-    event_brackets = {ev.slug: _build_event_bracket_context(db, ev, preloaded=True) for ev in events_nav}
+    # Lightweight nav query: only Event metadata, never eager-loading all teams/stats/players/matches
+    events_nav = db.scalars(select(Event).order_by(Event.display_order, Event.id)).all()
     custom_tabs = [t for t in visible_tabs if not t.is_fixed]
 
     return {
@@ -302,7 +483,14 @@ def _base_context(
         "nav_tabs": visible_tabs,
         "custom_tabs": custom_tabs,
         "nav_events": events_nav,
-        "event_brackets": event_brackets,
+        "events_nav": events_nav,
+        "event_brackets": {},
+        "canonical_base_url": CANONICAL_BASE_URL,
+        "canonical_url": f"{CANONICAL_BASE_URL}{request.url.path}",
+        "og_image_url": f"{CANONICAL_BASE_URL}/static/images/og-cover.jpg?v=1",
+        "meta_description": _DEFAULT_META_DESCRIPTION,
+        "google_site_verification": GOOGLE_SITE_VERIFICATION,
+        "max_upload_mb": MAX_UPLOAD_MB_LABEL,
         "finance_is_public": finance_public,
         "college_name": settings_map.get("college_name", "NRI Institute of Technology"),
         "festival_title": settings_map.get("festival_title", "ASHTAYODH"),
@@ -377,12 +565,16 @@ def home_page(
     finance_summary = (
         compute_finance_summary(db) if (ctx["finance_is_public"] or admin) else None
     )
-    active_event = events[0] if events else None
-    active_bracket = ctx["event_brackets"].get(active_event.slug) if active_event else None
+    active_bracket = None
+    if events:
+        first_event = _load_event_with_bracket_data(db, events[0].slug)
+        if first_event:
+            active_bracket = _build_event_bracket_context(db, first_event, preloaded=True, allow_write=False)
     ctx.update(
         {
             "slides": slides,
             "events": events,
+            "event_brackets": _lightweight_event_brackets(events),
             "finance_summary": finance_summary,
             "active_event_ctx": active_bracket,
             "active_slug": "",
@@ -399,18 +591,12 @@ def partial_event_stage(
     db: Session = Depends(get_db),
     admin: AdminUser | None = Depends(get_current_admin),
 ):
-    event = db.scalars(
-        select(Event)
-        .where(Event.slug == slug)
-        .options(
-            selectinload(Event.teams).selectinload(Team.stats),
-            selectinload(Event.teams).selectinload(Team.players),
-            selectinload(Event.matches),
-        )
-    ).first()
+    event = _load_event_with_bracket_data(db, slug)
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
-    ev_ctx = _build_event_bracket_context(db, event, preloaded=True, division=division or None)
+    ev_ctx = _build_event_bracket_context(
+        db, event, preloaded=True, division=division or None, allow_write=False
+    )
     return templates.TemplateResponse(
         request,
         "partials/event_stage.html",
@@ -471,7 +657,14 @@ def events_index_page(
     admin: AdminUser | None = Depends(get_current_admin),
 ):
     ctx = _base_context(request, db, admin)
-    ctx.update({"events": ctx["nav_events"], "active_slug": "events"})
+    events = ctx["nav_events"]
+    ctx.update(
+        {
+            "events": events,
+            "event_brackets": _lightweight_event_brackets(events),
+            "active_slug": "events",
+        }
+    )
     return templates.TemplateResponse(request, "events.html", ctx)
 
 
@@ -483,13 +676,13 @@ def event_detail_page(
     db: Session = Depends(get_db),
     admin: AdminUser | None = Depends(get_current_admin),
 ):
-    ctx = _base_context(request, db, admin)
-    ev_ctx = ctx["event_brackets"].get(slug)
-    if not ev_ctx:
+    event = _load_event_with_bracket_data(db, slug)
+    if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
-    if division:
-        ev_ctx = _build_event_bracket_context(db, ev_ctx["event"], preloaded=True, division=division)
-
+    ev_ctx = _build_event_bracket_context(
+        db, event, preloaded=True, division=division or None, allow_write=False
+    )
+    ctx = _base_context(request, db, admin)
     ctx.update({**ev_ctx, "active_slug": "events"})
     return templates.TemplateResponse(request, "event_detail.html", ctx)
 
@@ -703,12 +896,16 @@ def api_events(db: Session = Depends(get_db)):
 
 @app.get("/api/events/{slug}/bracket")
 def api_event_bracket(slug: str, division: str = "", db: Session = Depends(get_db)):
-    event = db.scalars(select(Event).where(Event.slug == slug)).first()
+    event = db.scalars(
+        select(Event)
+        .where(Event.slug == slug)
+        .options(selectinload(Event.teams), selectinload(Event.matches))
+    ).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
     div = normalize_bracket_division(division or None, event.slug)
-    matches = sync_bracket_advancement(db, event.id, division=div)
-    db.commit()
+    div_matches = [m for m in event.matches if getattr(m, "division", "boys") == div]
+    matches = sorted(div_matches, key=lambda m: _SLOT_ORDER.get(m.match_slot, 99))
     div_teams = [t for t in event.teams if getattr(t, "division", "boys") == div]
     return {
         "event": {
@@ -1297,13 +1494,16 @@ async def _handle_player_registration_submit(
     account: PlayerAccount | None = None
     is_owner = False
     if not error_msg:
-        account = db.scalars(
+        acc_stmt = (
             select(PlayerAccount)
             .where(PlayerAccount.roll_no == clean_roll)
             .options(
                 selectinload(PlayerAccount.registrations).selectinload(PlayerRegistration.event)
             )
-        ).first()
+        )
+        if not engine.url.drivername.startswith("sqlite"):
+            acc_stmt = acc_stmt.with_for_update()
+        account = db.scalars(acc_stmt).first()
         is_owner = current_player is not None and account is not None and current_player.id == account.id
 
         if account and account.registrations and not is_owner:
@@ -1384,7 +1584,7 @@ async def _handle_player_registration_submit(
             photo_url = reusable_photo
             uploaded_new_photo = False
         else:
-            error_msg = "Please upload your player photo (JPG, PNG, or WebP, max 5 MB)."
+            error_msg = f"Please upload your player photo (JPG, PNG, or WebP, max {MAX_UPLOAD_MB_LABEL} MB)."
             error_status = 400
 
     def _render_error(err: str, status_code: int) -> HTMLResponse:
@@ -1428,57 +1628,62 @@ async def _handle_player_registration_submit(
     if error_msg:
         return _render_error(error_msg, error_status)
 
-    if not account:
-        account = PlayerAccount(
-            roll_no=clean_roll,
-            full_name=clean_name,
-            gender=clean_gender,
-            year=clean_year,
-            department=clean_dept,
-            phone=clean_phone,
-            password_hash=hash_password(clean_phone),
-            issued_password=clean_phone,
-            password_is_custom=False,
-        )
-        db.add(account)
-        db.flush()
-    else:
-        has_prior_regs = bool(account.registrations)
-        if not has_prior_regs:
-            account.full_name = clean_name
-            account.gender = clean_gender
-            account.year = clean_year
-            account.department = clean_dept
-            account.phone = clean_phone
-        elif is_owner:
-            account.full_name = clean_name
-            account.year = clean_year
-            account.department = clean_dept
-        if not account.password_hash:
-            account.phone = clean_phone
-            account.password_hash = hash_password(clean_phone)
-            account.issued_password = clean_phone
-            account.password_is_custom = False
+    needs_phone_hash = (not account) or (not account.password_hash)
+    hashed_phone = (
+        await anyio.to_thread.run_sync(hash_password, clean_phone) if needs_phone_hash else ""
+    )
 
-    for ev in target_events:
-        db.add(
-            PlayerRegistration(
-                account_id=account.id,
-                event_id=ev.id,
+    try:
+        if not account:
+            account = PlayerAccount(
                 roll_no=clean_roll,
                 full_name=clean_name,
                 gender=clean_gender,
                 year=clean_year,
                 department=clean_dept,
                 phone=clean_phone,
-                player_spec=spec_by_slug[ev.slug],
-                secondary_spec=sec_by_slug[ev.slug],
-                photo_url=photo_url,
-                team_role="player",
+                password_hash=hashed_phone,
+                issued_password=clean_phone,
+                password_is_custom=False,
             )
-        )
+            db.add(account)
+            db.flush()
+        else:
+            has_prior_regs = bool(account.registrations)
+            if not has_prior_regs:
+                account.full_name = clean_name
+                account.gender = clean_gender
+                account.year = clean_year
+                account.department = clean_dept
+                account.phone = clean_phone
+            elif is_owner:
+                account.full_name = clean_name
+                account.year = clean_year
+                account.department = clean_dept
+            if not account.password_hash:
+                account.phone = clean_phone
+                account.password_hash = hashed_phone
+                account.issued_password = clean_phone
+                account.password_is_custom = False
 
-    try:
+        for ev in target_events:
+            db.add(
+                PlayerRegistration(
+                    account_id=account.id,
+                    event_id=ev.id,
+                    roll_no=clean_roll,
+                    full_name=clean_name,
+                    gender=clean_gender,
+                    year=clean_year,
+                    department=clean_dept,
+                    phone=clean_phone,
+                    player_spec=spec_by_slug[ev.slug],
+                    secondary_spec=sec_by_slug[ev.slug],
+                    photo_url=photo_url,
+                    team_role="player",
+                )
+            )
+
         db.flush()
         total_regs_now = len(_get_account_registrations(db, account.id))
         if total_regs_now > MAX_EVENTS_PER_PLAYER:
@@ -1540,6 +1745,11 @@ async def player_register_multi_submit(
     current_player: PlayerAccount | None = Depends(get_current_player),
 ):
     form = await request.form()
+    if current_player is not None:
+        raw_csrf = form.get("csrf_token")
+        csrf_tok = raw_csrf if isinstance(raw_csrf, str) and raw_csrf.strip() else request.headers.get("x-csrf-token", "")
+        if not verify_csrf(get_player_session_data(request), csrf_tok):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid CSRF token.")
     clean_slugs = _dedupe_event_slugs(
         [raw for raw in form.getlist("event_slugs") if isinstance(raw, str)]
     )
@@ -1602,11 +1812,16 @@ async def player_register_submit(
     gender: Annotated[str, Form()] = "",
     phone: Annotated[str, Form()] = "",
     secondary_spec: Annotated[str, Form()] = "",
+    csrf_token: Annotated[str, Form()] = "",
     photo: UploadFile | None = File(None),
     db: Session = Depends(get_db),
     admin: AdminUser | None = Depends(get_current_admin),
     current_player: PlayerAccount | None = Depends(get_current_player),
 ):
+    if current_player is not None:
+        effective_csrf = csrf_token.strip() or request.headers.get("x-csrf-token", "")
+        if not verify_csrf(get_player_session_data(request), effective_csrf):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid CSRF token.")
     event = db.scalars(select(Event).where(Event.slug == event_slug)).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
@@ -1643,7 +1858,7 @@ def player_login_page(
 
 
 @app.post("/player/login", response_class=HTMLResponse)
-def player_login_submit(
+async def player_login_submit(
     request: Request,
     roll_no: Annotated[str, Form()],
     password: Annotated[str, Form()],
@@ -1652,10 +1867,9 @@ def player_login_submit(
 ):
     clean_roll = normalize_roll_no(roll_no)[:40]
     ip = get_client_ip(request)
-    if (
-        not login_rate_limiter.check_and_record(f"{ip}:player:{clean_roll}")
-        or not account_login_rate_limiter.check_and_record(f"player:{clean_roll}")
-    ):
+    ip_roll_key = f"{ip}:player:{clean_roll}"
+    acct_key = f"{ip}:player-acct:{clean_roll}"
+    if login_rate_limiter.is_limited(ip_roll_key) or account_login_rate_limiter.is_limited(acct_key):
         ctx = _base_context(request, db, admin, player=None, show_bg_video=True)
         ctx.update(
             {
@@ -1667,29 +1881,10 @@ def player_login_submit(
         return templates.TemplateResponse(request, "player_login.html", ctx, status_code=429)
 
     account = db.scalars(select(PlayerAccount).where(PlayerAccount.roll_no == clean_roll)).first()
-    if not account:
-        ctx = _base_context(request, db, admin, player=None, show_bg_video=True)
-        ctx.update(
-            {
-                "error": "Roll Number not found. Please register for an event first.",
-                "roll_no": clean_roll,
-                "active_slug": "player-login",
-            }
-        )
-        return templates.TemplateResponse(request, "player_login.html", ctx, status_code=401)
-
-    if not account.password_hash:
-        ctx = _base_context(request, db, admin, player=None, show_bg_video=True)
-        ctx.update(
-            {
-                "error": "Registration found, but no login password is set yet. Ask Admin to reset it using your phone number.",
-                "roll_no": clean_roll,
-                "active_slug": "player-login",
-            }
-        )
-        return templates.TemplateResponse(request, "player_login.html", ctx, status_code=403)
-
-    if not _verify_player_password(account, password):
+    if not account or not account.password_hash:
+        await anyio.to_thread.run_sync(verify_dummy_password, password)
+        login_rate_limiter.check_and_record(ip_roll_key)
+        account_login_rate_limiter.check_and_record(acct_key)
         ctx = _base_context(request, db, admin, player=None, show_bg_video=True)
         ctx.update(
             {
@@ -1700,12 +1895,29 @@ def player_login_submit(
         )
         return templates.TemplateResponse(request, "player_login.html", ctx, status_code=401)
 
+    is_valid = await anyio.to_thread.run_sync(_verify_player_password, account, password)
+    if not is_valid:
+        login_rate_limiter.check_and_record(ip_roll_key)
+        account_login_rate_limiter.check_and_record(acct_key)
+        ctx = _base_context(request, db, admin, player=None, show_bg_video=True)
+        ctx.update(
+            {
+                "error": "Invalid Roll Number or password.",
+                "roll_no": clean_roll,
+                "active_slug": "player-login",
+            }
+        )
+        return templates.TemplateResponse(request, "player_login.html", ctx, status_code=401)
+
+    login_rate_limiter.reset(ip_roll_key)
+    account_login_rate_limiter.reset(acct_key)
     csrf = generate_csrf_token()
     token = create_player_session_token(
         account.id,
         account.roll_no,
         csrf,
         pwd_fp=password_fingerprint(account.password_hash),
+        session_version=account.session_version,
     )
     resp = RedirectResponse(url="/player/dashboard", status_code=status.HTTP_303_SEE_OTHER)
     resp.set_cookie(
@@ -1737,13 +1949,18 @@ def player_dashboard(
         )
         .order_by(PlayerRegistration.id.desc())
     ).all()
+    sorted_players_by_reg = {
+        reg.id: sort_team_players(reg.team.players) if reg.team else []
+        for reg in registrations
+    }
     ctx = _base_context(request, db, admin, player=player)
     ctx.update(
         {
             "registrations": registrations,
+            "sorted_players_by_reg": sorted_players_by_reg,
             "max_events_per_player": MAX_EVENTS_PER_PLAYER,
-            "msg": msg,
-            "error": error,
+            "msg": _sanitize_notice(msg),
+            "error": _sanitize_notice(error),
             "active_slug": "player-login",
         }
     )
@@ -1751,7 +1968,7 @@ def player_dashboard(
 
 
 @app.post("/player/password")
-def player_change_password(
+async def player_change_password(
     request: Request,
     current_password: Annotated[str, Form()],
     new_password: Annotated[str, Form()],
@@ -1761,20 +1978,42 @@ def player_change_password(
 ):
     if not verify_csrf(get_player_session_data(request), csrf_token):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid CSRF token.")
-    if not _verify_player_password(player, current_password):
+    ip = get_client_ip(request)
+    pw_limit_key = f"{ip}:pwchange:{player.id}"
+    if login_rate_limiter.is_limited(pw_limit_key):
+        return RedirectResponse(
+            url=f"/player/dashboard?error={quote_plus('Too many password change attempts. Please wait a few minutes.')}",
+            status_code=303,
+        )
+    cur_ok = await anyio.to_thread.run_sync(_verify_player_password, player, current_password)
+    if not cur_ok:
+        login_rate_limiter.check_and_record(pw_limit_key)
         return RedirectResponse(
             url="/player/dashboard?error=Current+password+did+not+match",
             status_code=303,
         )
-    clean_new = new_password.strip()
-    if len(clean_new) < 6 or len(clean_new) > MAX_PASSWORD_CHARS:
+    if len(new_password) < 8 or len(new_password) > MAX_PASSWORD_CHARS:
         return RedirectResponse(
-            url=f"/player/dashboard?error={quote_plus('New password must be between 6 and 128 characters')}",
+            url=f"/player/dashboard?error={quote_plus('New password must be between 8 and 128 characters')}",
             status_code=303,
         )
-    player.password_hash = hash_password(clean_new)
+    if new_password.strip().upper() == player.roll_no.upper():
+        return RedirectResponse(
+            url=f"/player/dashboard?error={quote_plus('New password cannot be the same as your Roll Number')}",
+            status_code=303,
+        )
+    norm_new = normalize_phone(new_password)
+    norm_phone = normalize_phone(player.phone)
+    if norm_phone and len(norm_phone) >= 10 and norm_new == norm_phone:
+        return RedirectResponse(
+            url=f"/player/dashboard?error={quote_plus('New password cannot be the same as your registered phone number')}",
+            status_code=303,
+        )
+    login_rate_limiter.reset(pw_limit_key)
+    player.password_hash = await anyio.to_thread.run_sync(hash_password, new_password)
     player.issued_password = ""
     player.password_is_custom = True
+    player.session_version = int(player.session_version or 1) + 1
     db.commit()
     new_csrf = generate_csrf_token()
     new_token = create_player_session_token(
@@ -1782,6 +2021,7 @@ def player_change_password(
         player.roll_no,
         new_csrf,
         pwd_fp=password_fingerprint(player.password_hash),
+        session_version=player.session_version,
     )
     resp = RedirectResponse(url="/player/dashboard?msg=Password+updated+successfully", status_code=303)
     resp.set_cookie(
@@ -1799,12 +2039,20 @@ def player_change_password(
 def player_logout(
     request: Request,
     csrf_token: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
     player: PlayerAccount = Depends(require_player),
 ):
     if not verify_csrf(get_player_session_data(request), csrf_token):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid CSRF token.")
+    player.session_version = int(player.session_version or 1) + 1
+    db.commit()
     resp = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
-    resp.delete_cookie(PLAYER_COOKIE_NAME)
+    resp.delete_cookie(
+        PLAYER_COOKIE_NAME,
+        httponly=True,
+        samesite="lax",
+        secure=IS_HTTPS,
+    )
     return resp
 
 
@@ -1825,7 +2073,7 @@ def admin_login_page(
 
 
 @app.post("/admin/login", response_class=HTMLResponse)
-def admin_login_submit(
+async def admin_login_submit(
     request: Request,
     username: Annotated[str, Form()],
     password: Annotated[str, Form()],
@@ -1833,26 +2081,39 @@ def admin_login_submit(
 ):
     clean_user = username.strip().lower()
     ip = get_client_ip(request)
-    if (
-        not login_rate_limiter.check_and_record(f"{ip}:admin:{clean_user}")
-        or not account_login_rate_limiter.check_and_record(f"admin:{clean_user}")
-    ):
+    ip_user_key = f"{ip}:admin:{clean_user}"
+    acct_key = f"{ip}:admin-acct:{clean_user}"
+    if login_rate_limiter.is_limited(ip_user_key) or account_login_rate_limiter.is_limited(acct_key):
         ctx = _base_context(request, db, None, show_bg_video=True)
         ctx.update({"error": "Too many login attempts. Try again in 5 minutes.", "active_slug": "admin"})
         return templates.TemplateResponse(request, "admin_login.html", ctx, status_code=429)
 
     user = db.scalars(select(AdminUser).where(AdminUser.username == username.strip())).first()
-    if not user or not verify_password(user.password_hash, password):
+    if not user:
+        await anyio.to_thread.run_sync(verify_dummy_password, password)
+        login_rate_limiter.check_and_record(ip_user_key)
+        account_login_rate_limiter.check_and_record(acct_key)
         ctx = _base_context(request, db, None, show_bg_video=True)
         ctx.update({"error": "Invalid username or password.", "active_slug": "admin"})
         return templates.TemplateResponse(request, "admin_login.html", ctx, status_code=401)
 
+    pw_ok = await anyio.to_thread.run_sync(verify_password, user.password_hash, password)
+    if not pw_ok:
+        login_rate_limiter.check_and_record(ip_user_key)
+        account_login_rate_limiter.check_and_record(acct_key)
+        ctx = _base_context(request, db, None, show_bg_video=True)
+        ctx.update({"error": "Invalid username or password.", "active_slug": "admin"})
+        return templates.TemplateResponse(request, "admin_login.html", ctx, status_code=401)
+
+    login_rate_limiter.reset(ip_user_key)
+    account_login_rate_limiter.reset(acct_key)
     csrf = generate_csrf_token()
     token = create_session_token(
         user.id,
         user.username,
         csrf,
         pwd_fp=password_fingerprint(user.password_hash),
+        session_version=user.session_version,
     )
     resp = RedirectResponse(url="/admin", status_code=status.HTTP_303_SEE_OTHER)
     resp.set_cookie(
@@ -1870,11 +2131,19 @@ def admin_login_submit(
 def admin_logout(
     request: Request,
     csrf_token: Annotated[str, Form()] = "",
+    db: Session = Depends(get_db),
     admin: AdminUser = Depends(require_admin),
 ):
     _assert_csrf(request, csrf_token)
+    admin.session_version = int(admin.session_version or 1) + 1
+    db.commit()
     resp = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
-    resp.delete_cookie(SESSION_COOKIE_NAME)
+    resp.delete_cookie(
+        SESSION_COOKIE_NAME,
+        httponly=True,
+        samesite="lax",
+        secure=IS_HTTPS,
+    )
     return resp
 
 
@@ -1896,11 +2165,30 @@ def admin_dashboard(
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(require_admin),
 ):
-    tabs = db.scalars(select(Tab).order_by(Tab.display_order, Tab.id)).all()
-    slides = db.scalars(select(Slide).order_by(Slide.display_order, Slide.id)).all()
-    finance = compute_finance_summary(db)
-    events = db.scalars(select(Event).order_by(Event.display_order, Event.id)).all()
-    selected_event = db.get(Event, event_id) if event_id else (events[0] if events else None)
+    clean_section = section.strip().lower()
+    tabs = db.scalars(select(Tab).order_by(Tab.display_order, Tab.id)).all() if clean_section == "tabs" else []
+    slides = db.scalars(select(Slide).order_by(Slide.display_order, Slide.id)).all() if clean_section == "slides" else []
+    finance = (
+        compute_finance_summary(db)
+        if clean_section == "finance"
+        else {"total_budget": 0.0, "total_spent": 0.0, "balance": 0.0, "entries": []}
+    )
+    if clean_section in ("events", "fixtures", "players"):
+        events = db.scalars(
+            select(Event)
+            .options(
+                selectinload(Event.teams).selectinload(Team.players),
+                selectinload(Event.teams).selectinload(Team.stats),
+            )
+            .order_by(Event.display_order, Event.id)
+        ).all()
+    else:
+        events = db.scalars(select(Event).order_by(Event.display_order, Event.id)).all()
+    selected_event = (
+        next((ev for ev in events if ev.id == event_id), None)
+        if event_id
+        else (events[0] if events else None)
+    )
     selected_division = (
         normalize_bracket_division(division or None, selected_event.slug) if selected_event else "boys"
     )
@@ -1915,10 +2203,13 @@ def admin_dashboard(
     )
 
     by_slot = {}
-    if selected_event:
-        matches = sync_bracket_advancement(db, selected_event.id, division=selected_division)
-        db.commit()
-        by_slot = {m.match_slot: m for m in matches}
+    if selected_event and clean_section == "fixtures":
+        rows = db.scalars(
+            select(Match).where(
+                Match.event_id == selected_event.id, Match.division == selected_division
+            )
+        ).all()
+        by_slot = {m.match_slot: m for m in sorted(rows, key=lambda m: _SLOT_ORDER.get(m.match_slot, 99))}
 
     clean_gender_filter = gender.strip().lower()
     if clean_gender_filter not in ("boys", "girls"):
@@ -1926,31 +2217,58 @@ def admin_dashboard(
     unassigned_only = unassigned.strip() == "1"
     search_query = q.strip()
 
-    player_stmt = select(PlayerRegistration).order_by(
-        PlayerRegistration.team_id.is_not(None),
-        PlayerRegistration.event_id,
-        PlayerRegistration.gender,
-        PlayerRegistration.id.desc(),
-    )
-    if section == "players" and event_id:
-        player_stmt = player_stmt.where(PlayerRegistration.event_id == event_id)
-    if section == "players" and clean_gender_filter:
-        player_stmt = player_stmt.where(PlayerRegistration.gender == clean_gender_filter)
-    base_players_for_scope = db.scalars(player_stmt).all()
-    unassigned_count = sum(1 for p in base_players_for_scope if p.team_id is None)
-
-    if section == "players" and unassigned_only:
-        player_stmt = player_stmt.where(PlayerRegistration.team_id.is_(None))
-    if section == "players" and search_query:
-        like_pat = f"%{search_query}%"
-        player_stmt = player_stmt.where(
-            or_(
-                PlayerRegistration.full_name.ilike(like_pat),
-                PlayerRegistration.roll_no.ilike(like_pat),
-                PlayerRegistration.department.ilike(like_pat),
+    unassigned_count = 0
+    players_list: list[PlayerRegistration] = []
+    event_reg_counts: dict[int, int] = {}
+    account_event_counts: dict[int, int] = {}
+    if clean_section == "players":
+        count_stmt = select(func.count(PlayerRegistration.id)).where(PlayerRegistration.team_id.is_(None))
+        player_stmt = (
+            select(PlayerRegistration)
+            .options(selectinload(PlayerRegistration.account))
+            .order_by(
+                PlayerRegistration.team_id.is_not(None),
+                PlayerRegistration.event_id,
+                PlayerRegistration.gender,
+                PlayerRegistration.id.desc(),
             )
         )
-    players_list = db.scalars(player_stmt).all()
+        if event_id:
+            count_stmt = count_stmt.where(PlayerRegistration.event_id == event_id)
+            player_stmt = player_stmt.where(PlayerRegistration.event_id == event_id)
+        if clean_gender_filter:
+            count_stmt = count_stmt.where(PlayerRegistration.gender == clean_gender_filter)
+            player_stmt = player_stmt.where(PlayerRegistration.gender == clean_gender_filter)
+        if unassigned_only:
+            player_stmt = player_stmt.where(PlayerRegistration.team_id.is_(None))
+        if search_query:
+            like_pat = f"%{search_query}%"
+            player_stmt = player_stmt.where(
+                or_(
+                    PlayerRegistration.full_name.ilike(like_pat),
+                    PlayerRegistration.roll_no.ilike(like_pat),
+                    PlayerRegistration.department.ilike(like_pat),
+                )
+            )
+        unassigned_count = int(db.scalar(count_stmt) or 0)
+        players_list = db.scalars(player_stmt).all()
+        event_reg_counts = {
+            ev_id: int(cnt)
+            for ev_id, cnt in db.execute(
+                select(PlayerRegistration.event_id, func.count(PlayerRegistration.id)).group_by(
+                    PlayerRegistration.event_id
+                )
+            ).all()
+        }
+        account_event_counts = {
+            acc_id: int(cnt)
+            for acc_id, cnt in db.execute(
+                select(
+                    PlayerRegistration.account_id,
+                    func.count(PlayerRegistration.id),
+                ).group_by(PlayerRegistration.account_id)
+            ).all()
+        }
 
     event_players = (
         db.scalars(
@@ -1959,25 +2277,16 @@ def admin_dashboard(
                 PlayerRegistration.event_id == selected_event.id,
                 PlayerRegistration.gender == selected_gender,
             )
+            .options(selectinload(PlayerRegistration.account))
             .order_by(PlayerRegistration.team_id.is_not(None), PlayerRegistration.full_name)
         ).all()
-        if selected_event
+        if (selected_event and clean_section == "events")
         else []
     )
-    event_reg_counts = {ev.id: len(ev.registrations) for ev in events}
-    account_event_counts: dict[int, int] = {
-        acc_id: int(cnt)
-        for acc_id, cnt in db.execute(
-            select(
-                PlayerRegistration.account_id,
-                func.count(PlayerRegistration.id),
-            ).group_by(PlayerRegistration.account_id)
-        ).all()
-    }
 
     managed_team = (
         next((t for t in selected_teams if t.id == manage_team_id), None)
-        if section == "events" and manage_team_id
+        if clean_section == "events" and manage_team_id
         else None
     )
     managed_player_ids = {p.id for p in managed_team.players} if managed_team else set()
@@ -1993,9 +2302,10 @@ def admin_dashboard(
     )
 
     teams_by_event_division: dict[tuple[int, str], list[Team]] = {}
-    for ev in events:
-        for tm in ev.teams:
-            teams_by_event_division.setdefault((ev.id, division_gender(tm.division)), []).append(tm)
+    if clean_section in ("players", "events", "fixtures"):
+        for ev in events:
+            for tm in ev.teams:
+                teams_by_event_division.setdefault((ev.id, division_gender(tm.division)), []).append(tm)
 
     event_divisions_meta = {
         str(ev.id): [[d, division_label(d)] for d in allowed_bracket_divisions_for_event(ev.slug)]
@@ -2005,7 +2315,7 @@ def admin_dashboard(
     ctx = _base_context(request, db, admin)
     ctx.update(
         {
-            "section": section,
+            "section": clean_section,
             "create_step": create_step,
             "event_filter_id": event_id,
             "gender_filter": clean_gender_filter,
@@ -2021,7 +2331,7 @@ def admin_dashboard(
             "managed_captain_id": managed_captain_id,
             "managed_vc_id": managed_vc_id,
             "event_divisions_json": json.dumps(event_divisions_meta),
-            "msg": msg,
+            "msg": _sanitize_notice(msg),
             "tabs": tabs,
             "slides": slides,
             "finance": finance,
@@ -2032,7 +2342,7 @@ def admin_dashboard(
             "event_players": event_players,
             "event_reg_counts": event_reg_counts,
             "account_event_counts": account_event_counts,
-            "teams_by_event": {ev.id: ev.teams for ev in events},
+            "teams_by_event": {ev.id: ev.teams for ev in events} if clean_section in ("players", "events", "fixtures") else {},
             "teams_by_event_division": teams_by_event_division,
             "event_allowed_divisions": {ev.slug: allowed_bracket_divisions_for_event(ev.slug) for ev in events},
             "active_slug": "admin",
@@ -2090,7 +2400,7 @@ def admin_create_tab(
     admin: AdminUser = Depends(require_admin),
 ):
     _assert_csrf(request, csrf_token)
-    clean_title = title.strip()
+    clean_title = title.strip()[:80]
     if not clean_title:
         raise HTTPException(status_code=400, detail="Tab title is required.")
     base_slug = slugify(clean_title)
@@ -2103,7 +2413,7 @@ def admin_create_tab(
         Tab(
             title=clean_title,
             slug=candidate_slug,
-            display_order=display_order,
+            display_order=_bound_int(display_order, 0, 10_000),
             is_fixed=False,
             is_public=(is_public.lower() == "true"),
             content=content.strip(),
@@ -2130,8 +2440,8 @@ def admin_update_tab(
     if not tab:
         raise HTTPException(status_code=404, detail="Tab not found.")
     if not tab.is_fixed:
-        tab.title = title.strip() or tab.title
-    tab.display_order = display_order
+        tab.title = title.strip()[:80] or tab.title
+    tab.display_order = _bound_int(display_order, 0, 10_000)
     tab.is_public = is_public.lower() == "true"
     tab.content = content.strip()
     db.commit()
@@ -2169,17 +2479,25 @@ async def admin_create_slide(
     admin: AdminUser = Depends(require_admin),
 ):
     _assert_csrf(request, csrf_token)
+    clean_title = title.strip()[:120]
+    if not clean_title:
+        raise HTTPException(status_code=400, detail="Slide title is required.")
     stored_path = await save_uploaded_image(image, subdir="slides")
-    db.add(
-        Slide(
-            title=title.strip() or "ASHTAYODH Highlight",
-            caption=caption.strip(),
-            image_path=stored_path,
-            display_order=display_order,
-            active=True,
+    try:
+        db.add(
+            Slide(
+                title=clean_title,
+                caption=caption.strip()[:240],
+                image_path=stored_path,
+                display_order=_bound_int(display_order, 0, 10_000),
+                active=True,
+            )
         )
-    )
-    db.commit()
+        db.commit()
+    except Exception:
+        db.rollback()
+        delete_stored_image(stored_path)
+        raise
     return RedirectResponse(url="/admin?section=slides&msg=Slide+uploaded", status_code=303)
 
 
@@ -2200,15 +2518,29 @@ async def admin_update_slide(
     slide = db.get(Slide, slide_id)
     if not slide:
         raise HTTPException(status_code=404, detail="Slide not found.")
-    slide.title = title.strip()
-    slide.caption = caption.strip()
-    slide.display_order = display_order
-    slide.active = active.lower() == "true"
+    clean_title = title.strip()[:120]
+    if not clean_title:
+        raise HTTPException(status_code=400, detail="Slide title is required.")
+    old_path = ""
+    new_path = ""
     if image and image.filename:
         old_path = slide.image_path
-        slide.image_path = await save_uploaded_image(image, subdir="slides")
+        new_path = await save_uploaded_image(image, subdir="slides")
+    try:
+        slide.title = clean_title
+        slide.caption = caption.strip()[:240]
+        slide.display_order = _bound_int(display_order, 0, 10_000)
+        slide.active = active.lower() == "true"
+        if new_path:
+            slide.image_path = new_path
+        db.commit()
+    except Exception:
+        db.rollback()
+        if new_path:
+            delete_stored_image(new_path)
+        raise
+    if old_path and new_path:
         delete_stored_image(old_path)
-    db.commit()
     return RedirectResponse(url="/admin?section=slides&msg=Slide+updated", status_code=303)
 
 
@@ -2328,11 +2660,14 @@ def admin_create_expense(
     admin: AdminUser = Depends(require_admin),
 ):
     _assert_csrf(request, csrf_token)
+    clean_title = title.strip()[:160]
+    if not clean_title:
+        raise HTTPException(status_code=400, detail="Entry title is required.")
     valid_amount = _validate_finance_amount(amount)
     etype = "budget" if entry_type == "budget" else "expense"
     db.add(
         Expense(
-            title=title.strip()[:160],
+            title=clean_title,
             entry_type=etype,
             amount=valid_amount,
             note=note.strip(),
@@ -2376,10 +2711,10 @@ def admin_update_event(
     event = db.get(Event, event_id)
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
-    event.name = name.strip() or event.name
-    event.subtitle = subtitle.strip()
+    event.name = name.strip()[:100] or event.name
+    event.subtitle = subtitle.strip()[:160]
     event.description = description.strip()
-    event.display_order = display_order
+    event.display_order = _bound_int(display_order, 0, 10_000)
     db.commit()
     return RedirectResponse(url=f"/admin?section=events&event_id={event_id}&msg=Event+updated", status_code=303)
 
@@ -2457,7 +2792,13 @@ def admin_update_team_squad(
         remove_unselected=True,
     )
     db.commit()
-    notice = f"Updated squad for '{team.name}' ({len(team.players)} players)."
+    squad_count = int(
+        db.scalar(
+            select(func.count(PlayerRegistration.id)).where(PlayerRegistration.team_id == team.id)
+        )
+        or 0
+    )
+    notice = f"Updated squad for '{team.name}' ({squad_count} players)."
     if issued_rolls:
         notice += f" Login passwords initialized for {', '.join(issued_rolls)} (check Player Login Password column)."
     return RedirectResponse(
@@ -2485,7 +2826,10 @@ async def admin_create_team(
     admin: AdminUser = Depends(require_admin),
 ):
     _assert_csrf(request, csrf_token)
-    event = db.get(Event, event_id)
+    ev_stmt = select(Event).where(Event.id == event_id)
+    if not engine.url.drivername.startswith("sqlite"):
+        ev_stmt = ev_stmt.with_for_update()
+    event = db.scalars(ev_stmt).first()
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
     clean_name = name.strip()[:100]
@@ -2494,10 +2838,15 @@ async def admin_create_team(
     if division and not event_supports_gender(event.slug, division_gender(division)):
         raise HTTPException(status_code=400, detail=f"{event.name} does not support {division_label(division)} division.")
     clean_div = normalize_bracket_division(division or None, event.slug)
-    div_teams = [t for t in event.teams if t.division == clean_div]
+    div_team_count = int(
+        db.scalar(
+            select(func.count(Team.id)).where(Team.event_id == event.id, Team.division == clean_div)
+        )
+        or 0
+    )
 
     old_team: Team | None = None
-    if len(div_teams) >= 8:
+    if div_team_count >= 8:
         replace_id = _parse_pos_int(replace_team_id)
         old_team = db.get(Team, replace_id) if replace_id is not None else None
         if not old_team or old_team.event_id != event.id or old_team.division != clean_div:
@@ -2585,24 +2934,27 @@ async def admin_update_team(
     team = db.get(Team, team_id)
     if not team:
         raise HTTPException(status_code=404, detail="Team not found.")
-    team.name = name.strip() or team.name
-    team.captain = captain.strip()
-    team.vice_captain = vice_captain.strip()
-    team.details = details.strip()
+
+    old_logo_to_delete = ""
+    new_logo_path = ""
+    new_photo_path = ""
+    uploaded_paths: list[str] = []
 
     if remove_logo.strip().lower() == "true" and team.logo_url:
-        delete_stored_image(team.logo_url)
-        team.logo_url = ""
+        old_logo_to_delete = team.logo_url
     elif logo and logo.filename:
-        old_logo = team.logo_url
-        team.logo_url = await save_uploaded_image(logo, subdir="logos")
-        if old_logo:
-            delete_stored_image(old_logo)
+        old_logo_to_delete = team.logo_url
+        new_logo_path = await save_uploaded_image(logo, subdir="logos")
+        uploaded_paths.append(new_logo_path)
 
     if photo and photo.filename:
-        photos = _parse_photos(team)
-        photos.append(await save_uploaded_image(photo, subdir=f"teams/{team.event.slug}"))
-        team.photos_json = json.dumps(photos)
+        try:
+            new_photo_path = await save_uploaded_image(photo, subdir=f"teams/{team.event.slug}")
+            uploaded_paths.append(new_photo_path)
+        except Exception:
+            for up in uploaded_paths:
+                delete_stored_image(up)
+            raise
 
     if use_plain_extra.strip() == "1":
         parsed_extra = _parse_extra(team.stats)
@@ -2622,14 +2974,38 @@ async def admin_update_team(
         except json.JSONDecodeError:
             parsed_extra = {}
 
-    if not team.stats:
-        team.stats = TeamStat(team_id=team.id)
-    team.stats.played = max(0, played)
-    team.stats.won = max(0, won)
-    team.stats.lost = max(0, lost)
-    team.stats.points = max(0, points)
-    team.stats.extra_json = json.dumps(parsed_extra)
-    db.commit()
+    try:
+        team.name = name.strip()[:100] or team.name
+        team.captain = captain.strip()[:100]
+        team.vice_captain = vice_captain.strip()[:100]
+        team.details = details.strip()
+
+        if remove_logo.strip().lower() == "true":
+            team.logo_url = ""
+        elif new_logo_path:
+            team.logo_url = new_logo_path
+
+        if new_photo_path:
+            photos = _parse_photos(team)
+            photos.append(new_photo_path)
+            team.photos_json = json.dumps(photos)
+
+        if not team.stats:
+            team.stats = TeamStat(team_id=team.id)
+        team.stats.played = _bound_int(played, 0, 1_000_000)
+        team.stats.won = _bound_int(won, 0, 1_000_000)
+        team.stats.lost = _bound_int(lost, 0, 1_000_000)
+        team.stats.points = _bound_int(points, 0, 1_000_000)
+        team.stats.extra_json = json.dumps(parsed_extra)
+        db.commit()
+    except Exception:
+        db.rollback()
+        for up in uploaded_paths:
+            delete_stored_image(up)
+        raise
+
+    if old_logo_to_delete:
+        delete_stored_image(old_logo_to_delete)
     return RedirectResponse(
         url=f"/admin?section=events&event_id={team.event_id}&division={team.division}&msg=Team+updated",
         status_code=303,
@@ -2650,16 +3026,16 @@ def admin_delete_team(
         raise HTTPException(status_code=404, detail="Team not found.")
     event_id = team.event_id
     team_div = team.division
+    images_to_delete = [p for p in [team.logo_url, *_parse_photos(team)] if p]
     for player_reg in list(team.players):
         player_reg.team_id = None
         player_reg.team_role = "player"
-    delete_stored_image(team.logo_url)
-    for photo_path in _parse_photos(team):
-        delete_stored_image(photo_path)
     db.delete(team)
     db.flush()
     sync_bracket_advancement(db, event_id, division=team_div)
     db.commit()
+    for photo_path in images_to_delete:
+        delete_stored_image(photo_path)
     return RedirectResponse(
         url=f"/admin?section=events&event_id={event_id}&division={team_div}&msg=Team+deleted",
         status_code=303,
@@ -2842,7 +3218,14 @@ def admin_update_match(
     event = db.get(Event, event_id)
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
-    clean_div = normalize_bracket_division(division or None, event.slug)
+    raw_div = division.strip().lower()
+    allowed_divs = allowed_bracket_divisions_for_event(event.slug)
+    if raw_div and raw_div not in allowed_divs:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid division '{division.strip()}' for {event.name}.",
+        )
+    clean_div = raw_div or allowed_divs[0]
     matches = ensure_event_bracket_slots(db, event.id, division=clean_div)
     target = next((m for m in matches if m.match_slot == match_slot), None)
     if not target:
@@ -2852,10 +3235,17 @@ def admin_update_match(
     if target.round_name == "round1":
         t1_id = _parse_pos_int(team1_id)
         t2_id = _parse_pos_int(team2_id)
-        target.team1_id = t1_id if t1_id in valid_team_ids else None
-        target.team2_id = t2_id if t2_id in valid_team_ids else None
+        resolved_t1 = t1_id if t1_id in valid_team_ids else None
+        resolved_t2 = t2_id if t2_id in valid_team_ids else None
+        if resolved_t1 is not None and resolved_t1 == resolved_t2:
+            raise HTTPException(
+                status_code=400,
+                detail="Team 1 and Team 2 must be different teams.",
+            )
+        target.team1_id = resolved_t1
+        target.team2_id = resolved_t2
 
-    target.score = score.strip()
+    target.score = score.strip()[:100]
     win_id = _parse_pos_int(winner_id)
     target.winner_id = win_id if win_id in (target.team1_id, target.team2_id) else None
 

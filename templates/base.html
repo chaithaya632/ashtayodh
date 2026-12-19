@@ -3,42 +3,61 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    {% set _canon_base = (canonical_base_url|default('https://ahsmlt.nrisprots.in', true))|trim %}
+    {% set _canon_url = (canonical_url|default(_canon_base ~ (request.url.path if request is defined else '/'), true))|trim %}
+    {% set _og_img = (og_image_url|default(_canon_base ~ '/static/images/og-cover.jpg?v=1', true))|trim %}
+    {% set _meta_desc = (meta_description|default(festival_title ~ ' — Event Organised by ' ~ college_name ~ '. Official intra-mural sports events, live knockout brackets, team statistics, player registration & transparent finance ledger.', true))|trim %}
+    {% set _nav_events = events_nav if (events_nav is defined and events_nav) else (nav_events if (nav_events is defined and nav_events) else []) %}
     <title>{% block title %}{{ festival_title }} — {{ college_name }}{% endblock %}</title>
+    <meta name="description" content="{{ _meta_desc }}" />
+    <meta name="theme-color" content="#902724" />
+    <link rel="canonical" href="{{ _canon_url }}" />
+    {% if google_site_verification|default('', true)|trim %}
+    <meta name="google-site-verification" content="{{ google_site_verification|trim }}" />
+    {% endif %}
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="{{ festival_title }} — {{ college_name }}" />
+    <meta property="og:title" content="{{ self.title()|striptags|trim }}" />
+    <meta property="og:description" content="{{ _meta_desc }}" />
+    <meta property="og:url" content="{{ _canon_url }}" />
+    <meta property="og:image" content="{{ _og_img }}" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="{{ festival_title }} — {{ college_name }}" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="{{ self.title()|striptags|trim }}" />
+    <meta name="twitter:description" content="{{ _meta_desc }}" />
+    <meta name="twitter:image" content="{{ _og_img }}" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      rel="preload"
-      as="style"
+      rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Cormorant+Garamond:ital,wght@1,600&family=Poppins:wght@400;500;600;700&display=swap"
-      onload="this.onload=null;this.rel='stylesheet'"
     />
-    <noscript>
-      <link
-        href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Cormorant+Garamond:ital,wght@1,600&family=Poppins:wght@400;500;600;700&display=swap"
-        rel="stylesheet"
-      />
-    </noscript>
+    <link rel="icon" href="/favicon.ico" sizes="any" />
     <link
       rel="icon"
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23281818'/%3E%3Cpath d='M16 3 C18 3 19.5 4.2 19.5 6 L28 4.5 L25 9 L29 12.5 L23 14.5 L27 18 L19.5 18 L21 25 L16 29 L11 25 L12.5 18 L5 18 L9 14.5 L3 12.5 L7 9 L4 4.5 L12.5 6 C12.5 4.2 14 3 16 3 Z' fill='%23902724' stroke='%23FEBB60' stroke-width='1.2' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='8.5' r='2.2' fill='%23FEBB60'/%3E%3Cpath d='M16 9 L14.8 11.8 L16 11 L17.2 11.8 Z' fill='%23DE4933'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="/static/css/style.css?v=32" />
+    <link rel="apple-touch-icon" href="/static/images/apple-touch-icon.png?v=1" />
+    <noscript><style>.reveal-on-scroll{opacity:1!important;transform:none!important;}</style></noscript>
+    <link rel="stylesheet" href="/static/css/style.css?v=33" />
   </head>
   <body class="{% if show_bg_video %}auth-video-page{% endif %}">
+    <a class="skip-link" href="#main-content">Skip to main content</a>
     {% if show_bg_video %}
     <div class="epic-video-backdrop" aria-hidden="true">
       <video
         id="epicBgVideo"
         class="epic-bg-video"
-        autoplay
         muted
         loop
         playsinline
-        preload="metadata"
+        preload="none"
         poster="/static/images/epic-video-poster.jpg?v=2"
       >
-        <source src="/static/video/epic-bg.mp4?v=2" type="video/mp4" />
+        <source data-src="/static/video/epic-bg.mp4?v=2" type="video/mp4" />
       </video>
       <div class="epic-video-scrim"></div>
     </div>
@@ -54,10 +73,13 @@
                   src="/static/images/ashtayodh-eagle-crest.webp?v=1"
                   alt="ASHTAYODH Eagle Symbol"
                   class="brand-crest-img"
+                  width="58"
+                  height="58"
+                  decoding="async"
                 />
               </div>
               <div>
-                <h1 class="brand-title">{{ festival_title }}</h1>
+                <span class="brand-title">{{ festival_title }}</span>
                 <p class="brand-subtitle">Event Organised by {{ college_name }}</p>
                 <p class="brand-submeta">{{ festival_subtitle }}</p>
               </div>
@@ -87,193 +109,116 @@
           </div>
         </div>
       </div>
-
-      <!-- Sticky Menuzord-style Multi-Level Hover Navigation -->
-      <nav class="header-nav-wrapper" aria-label="Primary Navigation">
-        <div class="container">
-          <div class="nav-bar-inner">
-            <button
-              type="button"
-              id="navMobileToggle"
-              class="nav-mobile-toggle"
-              aria-expanded="false"
-              aria-controls="navTabsList"
-            >
-              ☰ Menu
-            </button>
-
-            <ul id="navTabsList" class="nav-tabs-list">
-              <li class="nav-item">
-                <a href="/" class="nav-link-trigger {% if active_slug == '' %}is-active{% endif %}">
-                  Home
-                </a>
-              </li>
-
-              {% for tab in nav_tabs %}
-                {% if tab.slug == 'finance' %}
-                <li class="nav-item">
-                  <a href="/finance" data-scroll-finance class="nav-link-trigger {% if active_slug == 'finance' %}is-active{% endif %}">
-                    {{ tab.title }} ▾
-                  </a>
-                  <div class="nav-dropdown nav-dropdown-preview">
-                    <h4>{{ tab.title }} Ledger</h4>
-                    <p>{{ tab.content }}</p>
-                    <a href="/finance" data-scroll-finance class="btn btn-gold btn-sm">View Budget &amp; Expenses ↓</a>
-                  </div>
-                </li>
-
-                {% elif tab.slug == 'events' %}
-                <li class="nav-item">
-                  <a href="/#arenaStage" data-load-event="{{ nav_events[0].slug if nav_events else 'cricket' }}" class="nav-link-trigger {% if active_slug == 'events' %}is-active{% endif %}">
-                    {{ tab.title }} ▾
-                  </a>
-                  <div class="nav-dropdown">
-                    <ul class="nav-dropdown-list">
-                      {% for ev in nav_events %}
-                        {% set b = event_brackets.get(ev.slug) %}
-                        <li class="nav-dropdown-item">
-                          <button
-                            type="button"
-                            class="nav-sub-trigger"
-                            data-load-event="{{ ev.slug }}"
-                          >
-                            <span>{{ loop.index }}. {{ ev.name }}</span>
-                            <span>▸</span>
-                          </button>
-
-                          <!-- Hovering Cricket (or any event) opens its Transparent Tree Graph + Attached Team Details right here! -->
-                          {% if b %}
-                          <div class="nav-tree-flyout" role="region" aria-label="{{ ev.name }} Knockout Bracket Preview">
-                            <div class="flyout-head">
-                              <strong>{{ ev.name }} ({{ division_label(b.active_division) }}) — Transparent Tree Graph</strong>
-                              <span style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                                {% for div in b.allowed_divisions if div != b.active_division %}
-                                <a href="/events/{{ ev.slug }}?division={{ div }}" class="btn btn-gold btn-sm" style="padding:2px 7px; font-size:10.5px;">{{ division_label(div) }} →</a>
-                                {% endfor %}
-                                <span>Click any team</span>
-                              </span>
-                            </div>
-                            <div class="flyout-split">
-                              <div class="mini-tree-grid">
-                                <div class="mini-tree-col">
-                                  <div class="mini-tree-label">Round 1 (8 Teams)</div>
-                                  {% for slot in ["R1_1", "R1_2", "R1_3", "R1_4"] %}
-                                    {% set m = b.by_slot.get(slot) %}
-                                    <div class="mini-match">
-                                      {% set t1 = b.teams_by_id.get(m.team1_id) if m and m.team1_id else none %}
-                                      {% set t2 = b.teams_by_id.get(m.team2_id) if m and m.team2_id else none %}
-                                      {% if t1 %}
-                                      <button type="button" class="mini-team mini-team-btn {% if m and m.winner_id == t1.id %}win{% endif %}" data-team-id="{{ t1.id }}" data-flyout-team-url="/partials/events/{{ ev.slug }}/teams/{{ t1.id }}/stats">{{ t1.name }}</button>
-                                      {% else %}
-                                      <div class="mini-team">TBD</div>
-                                      {% endif %}
-                                      {% if t2 %}
-                                      <button type="button" class="mini-team mini-team-btn {% if m and m.winner_id == t2.id %}win{% endif %}" data-team-id="{{ t2.id }}" data-flyout-team-url="/partials/events/{{ ev.slug }}/teams/{{ t2.id }}/stats">{{ t2.name }}</button>
-                                      {% else %}
-                                      <div class="mini-team">TBD</div>
-                                      {% endif %}
-                                    </div>
-                                  {% endfor %}
-                                </div>
-
-                                <div class="mini-tree-col">
-                                  <div class="mini-tree-label">Semi-Finals</div>
-                                  {% for slot in ["SF_1", "SF_2"] %}
-                                    {% set m = b.by_slot.get(slot) %}
-                                    <div class="mini-match">
-                                      {% set t1 = b.teams_by_id.get(m.team1_id) if m and m.team1_id else none %}
-                                      {% set t2 = b.teams_by_id.get(m.team2_id) if m and m.team2_id else none %}
-                                      {% if t1 %}
-                                      <button type="button" class="mini-team mini-team-btn {% if m and m.winner_id == t1.id %}win{% endif %}" data-team-id="{{ t1.id }}" data-flyout-team-url="/partials/events/{{ ev.slug }}/teams/{{ t1.id }}/stats">{{ t1.name }}</button>
-                                      {% else %}
-                                      <div class="mini-team">Pending</div>
-                                      {% endif %}
-                                      {% if t2 %}
-                                      <button type="button" class="mini-team mini-team-btn {% if m and m.winner_id == t2.id %}win{% endif %}" data-team-id="{{ t2.id }}" data-flyout-team-url="/partials/events/{{ ev.slug }}/teams/{{ t2.id }}/stats">{{ t2.name }}</button>
-                                      {% else %}
-                                      <div class="mini-team">Pending</div>
-                                      {% endif %}
-                                    </div>
-                                  {% endfor %}
-                                </div>
-
-                                <div class="mini-tree-col">
-                                  <div class="mini-tree-label">Final</div>
-                                  {% set fm = b.by_slot.get("FINAL") %}
-                                  <div class="mini-match">
-                                    {% set t1 = b.teams_by_id.get(fm.team1_id) if fm and fm.team1_id else none %}
-                                    {% set t2 = b.teams_by_id.get(fm.team2_id) if fm and fm.team2_id else none %}
-                                    {% if t1 %}
-                                    <button type="button" class="mini-team mini-team-btn {% if fm and fm.winner_id == t1.id %}win{% endif %}" data-team-id="{{ t1.id }}" data-flyout-team-url="/partials/events/{{ ev.slug }}/teams/{{ t1.id }}/stats">{{ t1.name }}</button>
-                                    {% else %}
-                                    <div class="mini-team">Pending</div>
-                                    {% endif %}
-                                    {% if t2 %}
-                                    <button type="button" class="mini-team mini-team-btn {% if fm and fm.winner_id == t2.id %}win{% endif %}" data-team-id="{{ t2.id }}" data-flyout-team-url="/partials/events/{{ ev.slug }}/teams/{{ t2.id }}/stats">{{ t2.name }}</button>
-                                    {% else %}
-                                    <div class="mini-team">Pending</div>
-                                    {% endif %}
-                                  </div>
-                                </div>
-
-                                <div class="mini-tree-col">
-                                  <div class="mini-tree-label">Champion</div>
-                                  {% if b.champion %}
-                                  <button type="button" class="mini-champ mini-team-btn" data-team-id="{{ b.champion.id }}" data-flyout-team-url="/partials/events/{{ ev.slug }}/teams/{{ b.champion.id }}/stats">
-                                    ♛<br/>{{ b.champion.name }}
-                                  </button>
-                                  {% else %}
-                                  <div class="mini-champ">♛<br/>TBD</div>
-                                  {% endif %}
-                                </div>
-                              </div>
-
-                              <div class="flyout-inspector" data-flyout-inspector>
-                                {% with
-                                  event=ev,
-                                  team=b.default_team,
-                                  photos=b.default_photos,
-                                  extra=b.default_extra,
-                                  top_stats=b.top_stats
-                                %}
-                                  {% include "partials/team_stats_modal.html" %}
-                                {% endwith %}
-                              </div>
-                            </div>
-                          </div>
-                          {% endif %}
-                        </li>
-                      {% endfor %}
-                    </ul>
-                  </div>
-                </li>
-
-                {% else %}
-                <li class="nav-item">
-                  <button
-                    type="button"
-                    data-select-tab="{{ tab.slug }}"
-                    class="nav-link-trigger {% if active_slug == tab.slug %}is-active{% endif %}"
-                  >
-                    {{ tab.title }} ▾
-                  </button>
-                  <div class="nav-dropdown nav-dropdown-preview">
-                    <h4>{{ tab.title }}</h4>
-                    <p>{{ tab.content }}</p>
-                    <button type="button" data-select-tab="{{ tab.slug }}" class="btn btn-gold btn-sm">
-                      Open Inline ↓
-                    </button>
-                  </div>
-                </li>
-                {% endif %}
-              {% endfor %}
-            </ul>
-          </div>
-        </div>
-      </nav>
     </header>
 
-    <main class="main-wrap">
+    <!-- Sticky Menuzord-style Multi-Level Hover Navigation -->
+    <nav class="header-nav-wrapper" aria-label="Primary Navigation">
+      <div class="container">
+        <div class="nav-bar-inner">
+          <button
+            type="button"
+            id="navMobileToggle"
+            class="nav-mobile-toggle"
+            aria-expanded="false"
+            aria-controls="navTabsList"
+          >
+            <span aria-hidden="true">☰</span> Menu
+          </button>
+
+          <ul id="navTabsList" class="nav-tabs-list">
+            <li class="nav-item">
+              <a href="/" class="nav-link-trigger {% if active_slug == '' %}is-active{% endif %}">
+                Home
+              </a>
+            </li>
+
+            {% for tab in nav_tabs %}
+              {% if tab.slug == 'finance' %}
+              <li class="nav-item">
+                <a
+                  href="/finance"
+                  data-scroll-finance
+                  class="nav-link-trigger {% if active_slug == 'finance' %}is-active{% endif %}"
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                >
+                  {{ tab.title }} <span aria-hidden="true">▾</span>
+                </a>
+                <div class="nav-dropdown nav-dropdown-preview">
+                  <h4>{{ tab.title }} Ledger</h4>
+                  <p>{{ tab.content }}</p>
+                  <a href="/finance" data-scroll-finance class="btn btn-gold btn-sm">View Budget &amp; Expenses ↓</a>
+                </div>
+              </li>
+
+              {% elif tab.slug == 'events' %}
+              <li class="nav-item">
+                <a
+                  href="/#arenaStage"
+                  data-load-event="{{ _nav_events[0].slug if _nav_events else 'cricket' }}"
+                  class="nav-link-trigger {% if active_slug == 'events' %}is-active{% endif %}"
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                >
+                  {{ tab.title }} <span aria-hidden="true">▾</span>
+                </a>
+                <div class="nav-dropdown">
+                  <ul class="nav-dropdown-list">
+                    {% for ev in _nav_events %}
+                    <li class="nav-dropdown-item" data-event-slug="{{ ev.slug }}">
+                      <button
+                        type="button"
+                        class="nav-sub-trigger"
+                        data-load-event="{{ ev.slug }}"
+                        aria-haspopup="true"
+                        aria-expanded="false"
+                      >
+                        <span>{{ loop.index }}. {{ ev.name }}</span>
+                        <span aria-hidden="true">▸</span>
+                      </button>
+
+                      <div
+                        class="nav-tree-flyout"
+                        role="region"
+                        aria-label="{{ ev.name }} Knockout Bracket Preview"
+                        data-event-slug="{{ ev.slug }}"
+                        data-lazy-flyout="true"
+                      >
+                        <p class="flyout-loading">Hover to load bracket…</p>
+                      </div>
+                    </li>
+                    {% endfor %}
+                  </ul>
+                </div>
+              </li>
+
+              {% else %}
+              <li class="nav-item">
+                <button
+                  type="button"
+                  data-select-tab="{{ tab.slug }}"
+                  class="nav-link-trigger {% if active_slug == tab.slug %}is-active{% endif %}"
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                >
+                  {{ tab.title }} <span aria-hidden="true">▾</span>
+                </button>
+                <div class="nav-dropdown nav-dropdown-preview">
+                  <h4>{{ tab.title }}</h4>
+                  <p>{{ tab.content }}</p>
+                  <button type="button" data-select-tab="{{ tab.slug }}" class="btn btn-gold btn-sm">
+                    Open Inline ↓
+                  </button>
+                </div>
+              </li>
+              {% endif %}
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+    </nav>
+
+    <main id="main-content" class="main-wrap" tabindex="-1">
       <div class="container">
         {% block content %}{% endblock %}
       </div>
@@ -315,6 +260,9 @@
                 { "href_matches": "/*" },
                 { "not": { "href_matches": "/admin" } },
                 { "not": { "href_matches": "/admin/*" } },
+                { "not": { "href_matches": "/player/*" } },
+                { "not": { "href_matches": "/partials/*" } },
+                { "not": { "href_matches": "/api/*" } },
                 { "not": { "href_matches": "/*/logout" } },
                 { "not": { "href_matches": "*/*.pdf" } }
               ]
@@ -324,6 +272,6 @@
         ]
       }
     </script>
-    <script src="/static/js/app.js?v=21" defer></script>
+    <script src="/static/js/app.js?v=22" defer></script>
   </body>
 </html>

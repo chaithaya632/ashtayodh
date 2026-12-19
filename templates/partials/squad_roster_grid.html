@@ -4,7 +4,7 @@
   {% for p in ordered_players %}
   <div class="squad-player-card{% if roster_compact %} is-compact{% endif %}">
     {% if p.photo_url %}
-    <img src="{{ p.photo_url }}" alt="{{ p.full_name }}" class="player-avatar{% if not roster_compact %} player-avatar-lg{% endif %}" loading="lazy" />
+    <img src="{{ p.photo_url }}" alt="{{ p.full_name }}" class="player-avatar{% if not roster_compact %} player-avatar-lg{% endif %}" width="{{ 36 if roster_compact else 56 }}" height="{{ 36 if roster_compact else 56 }}" decoding="async" loading="lazy" />
     {% else %}
     <span class="player-avatar{% if not roster_compact %} player-avatar-lg{% endif %} player-avatar-fallback" aria-hidden="true">{{ p.full_name[:1]|upper }}</span>
     {% endif %}

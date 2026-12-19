@@ -5,7 +5,7 @@
 <input type="hidden" id="adminCsrfToken" data-admin-csrf value="{{ csrf_token }}" />
 <div class="section-header-bar glass-panel">
   <div>
-    <h2>Admin Control Panel</h2>
+    <h1>Admin Control Panel</h1>
     <p class="section-sub">Simple 3-step coordinator controls: review Players, draft Teams &amp; Squads, and update Match Winners.</p>
   </div>
   <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -121,13 +121,13 @@
         <td>
           <div style="display:flex; align-items:center; gap:10px;">
             {% if p.photo_url %}
-            <img src="{{ p.photo_url }}" alt="{{ p.full_name }}" class="player-avatar" loading="lazy" />
+            <img src="{{ p.photo_url }}" alt="{{ p.full_name }}" class="player-avatar" width="36" height="36" decoding="async" loading="lazy" />
             {% else %}
             <span class="player-avatar player-avatar-fallback" aria-hidden="true">{{ p.full_name[:1]|upper }}</span>
             {% endif %}
             <div>
               <strong>{{ p.full_name }}</strong>
-              <div style="font-size:12px; color:var(--maroon); font-weight:700;">{{ p.roll_no }} • <span style="color:var(--terracotta);">{{ p.gender|title }}</span></div>
+              <div style="font-size:12px; color:var(--maroon); font-weight:700;">{{ p.roll_no }} • <span style="color:var(--terracotta-text);">{{ p.gender|title }}</span></div>
               {% if p.phone %}<div style="font-size:11.5px;">Ph: {{ p.phone }}</div>{% endif %}
               {% if ev_counts.get(p.account_id, 1) > 1 %}
               <div>
@@ -167,11 +167,11 @@
               {% endfor %}
             </select>
             {% if not ev_teams %}
-            <div style="font-size:11.5px; color:var(--terracotta); font-weight:600;">No team created yet — create in Teams &amp; Squads</div>
+            <div style="font-size:11.5px; color:var(--terracotta-text); font-weight:600;">No team created yet — create in Teams &amp; Squads</div>
             {% endif %}
             <div class="player-assign-role-btns">
               <button type="submit" name="team_role" value="player" class="btn btn-gold btn-sm">Add / Save Player</button>
-              <button type="submit" name="team_role" value="captain" class="btn btn-maroon btn-sm" title="Assign as Team Captain">★ Captain</button>
+              <button type="submit" name="team_role" value="captain" class="btn btn-maroon btn-sm" title="Assign as Team Captain"><span aria-hidden="true">★</span> Captain</button>
               <button type="submit" name="team_role" value="vice_captain" class="btn btn-ghost btn-sm" title="Assign as Vice-Captain">VC</button>
             </div>
           </form>
@@ -294,7 +294,7 @@
         <label class="wizard-player-select" for="squad-player-{{ ep.id }}">
           <input id="squad-player-{{ ep.id }}" type="checkbox" name="player_ids" value="{{ ep.id }}" {% if ep.id in managed_player_ids %}checked{% endif %} />
           {% if ep.photo_url %}
-          <img src="{{ ep.photo_url }}" alt="{{ ep.full_name }}" class="player-avatar" loading="lazy" />
+          <img src="{{ ep.photo_url }}" alt="{{ ep.full_name }}" class="player-avatar" width="36" height="36" decoding="async" loading="lazy" />
           {% else %}
           <span class="player-avatar player-avatar-fallback" aria-hidden="true">{{ ep.full_name[:1]|upper }}</span>
           {% endif %}
@@ -304,7 +304,7 @@
             {% if ep.team_id == managed_team.id %}
             <div style="font-size:11px; color:#166534; font-weight:700;">In {{ managed_team.name }} ({{ ep.team_role.replace('_', ' ')|title }})</div>
             {% elif ep.team %}
-            <div style="font-size:11px; color:var(--terracotta); font-weight:600;">Currently in: {{ ep.team.name }} (checking moves them here)</div>
+            <div style="font-size:11px; color:var(--terracotta-text); font-weight:600;">Currently in: {{ ep.team.name }} (checking moves them here)</div>
             {% else %}
             <div style="font-size:11px; color:var(--espresso);">Available</div>
             {% endif %}
@@ -317,7 +317,9 @@
             data-squad-pick-role="captain"
             data-player-id="{{ ep.id }}"
             aria-pressed="{{ 'true' if is_cap else 'false' }}"
-          >★ Make C</button>
+          >
+            <span aria-hidden="true">★</span> Make C
+          </button>
           <button
             type="button"
             class="btn btn-sm btn-ghost squad-pick-btn {% if is_vc %}is-active-vc{% endif %}"
@@ -329,6 +331,7 @@
       </div>
       {% endfor %}
     </div>
+    <p id="squadFilterEmpty" class="roster-empty-note" style="margin-bottom:12px;" hidden>No students match your search.</p>
     <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
       <button type="submit" class="btn btn-gold">Save Squad for {{ managed_team.name }}</button>
       <a href="/admin?section=events&event_id={{ selected_event.id }}&division={{ selected_division }}" class="btn btn-ghost btn-sm">Cancel</a>
@@ -372,19 +375,19 @@
           <form id="team-form-{{ t.id }}" method="post" action="/admin/teams/{{ t.id }}/update" enctype="multipart/form-data"></form>
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}" form="team-form-{{ t.id }}" />
           <input type="hidden" name="use_plain_extra" value="1" form="team-form-{{ t.id }}" />
-          <label class="admin-mini-label">Team Name</label>
-          <input name="name" value="{{ t.name }}" class="form-control" style="margin-bottom:6px;" form="team-form-{{ t.id }}" />
-          <label class="admin-mini-label">Captain (Auto-synced from Squad)</label>
-          <input name="captain" value="{{ t.captain }}" class="form-control" style="margin-bottom:6px;" placeholder="Set via Manage Squad or type name" form="team-form-{{ t.id }}" />
-          <label class="admin-mini-label">Vice-Captain</label>
-          <input name="vice_captain" value="{{ t.vice_captain }}" class="form-control" style="margin-bottom:6px;" placeholder="Optional" form="team-form-{{ t.id }}" />
-          <label class="admin-mini-label">Short Squad Note</label>
-          <input name="details" value="{{ t.details }}" class="form-control" placeholder="Squad description" form="team-form-{{ t.id }}" />
+          <label class="admin-mini-label" for="team-name-{{ t.id }}">Team Name</label>
+          <input id="team-name-{{ t.id }}" name="name" value="{{ t.name }}" class="form-control" style="margin-bottom:6px;" form="team-form-{{ t.id }}" />
+          <label class="admin-mini-label" for="team-captain-{{ t.id }}">Captain (Auto-synced from Squad)</label>
+          <input id="team-captain-{{ t.id }}" name="captain" value="{{ t.captain }}" class="form-control" style="margin-bottom:6px;" placeholder="Set via Manage Squad or type name" form="team-form-{{ t.id }}" />
+          <label class="admin-mini-label" for="team-vc-{{ t.id }}">Vice-Captain</label>
+          <input id="team-vc-{{ t.id }}" name="vice_captain" value="{{ t.vice_captain }}" class="form-control" style="margin-bottom:6px;" placeholder="Optional" form="team-form-{{ t.id }}" />
+          <label class="admin-mini-label" for="team-details-{{ t.id }}">Short Squad Note</label>
+          <input id="team-details-{{ t.id }}" name="details" value="{{ t.details }}" class="form-control" placeholder="Squad description" form="team-form-{{ t.id }}" />
         </td>
         <td style="min-width:235px;">
           <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
             {% if t.logo_url %}
-            <img src="{{ t.logo_url }}" alt="{{ t.name }} logo" class="team-logo-sm" loading="lazy" />
+            <img src="{{ t.logo_url }}" alt="{{ t.name }} logo" class="team-logo-sm" width="28" height="28" decoding="async" loading="lazy" />
             <label style="font-size:11px; display:inline-flex; align-items:center; gap:4px; cursor:pointer;">
               <input type="checkbox" name="remove_logo" value="true" form="team-form-{{ t.id }}" /> Remove Logo
             </label>
@@ -392,8 +395,8 @@
             <span class="pill-badge" style="font-size:11px; padding:2px 8px;">No Logo Yet</span>
             {% endif %}
           </div>
-          <label class="admin-mini-label">Upload Team Logo</label>
-          <input name="logo" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="form-control" style="margin-bottom:8px; padding:5px 8px; font-size:12px;" form="team-form-{{ t.id }}" />
+          <label class="admin-mini-label" for="team-logo-{{ t.id }}">Upload Team Logo</label>
+          <input id="team-logo-{{ t.id }}" name="logo" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="form-control" style="margin-bottom:8px; padding:5px 8px; font-size:12px;" form="team-form-{{ t.id }}" />
 
           <div style="margin-bottom:8px;">
             <a href="/admin?section=events&event_id={{ selected_event.id }}&division={{ selected_division }}&manage_team_id={{ t.id }}" class="btn btn-gold btn-sm">
@@ -405,7 +408,7 @@
           <div style="display:flex; flex-wrap:wrap; gap:4px;">
             {% for p in sort_team_players(t.players) %}
             <span class="pill-badge" style="font-size:11px; padding:2px 8px;">
-              {{ p.full_name }} ({{ p.roll_no }}){% if p.team_role == 'captain' %} ★C{% elif p.team_role == 'vice_captain' %} VC{% endif %}
+              {{ p.full_name }} ({{ p.roll_no }}){% if p.team_role == 'captain' %} <span aria-hidden="true">★</span>C{% elif p.team_role == 'vice_captain' %} VC{% endif %}
             </span>
             {% endfor %}
           </div>
@@ -416,28 +419,28 @@
         <td style="min-width:195px;">
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
             <div>
-              <label class="admin-mini-label">Played</label>
-              <input name="played" type="number" min="0" value="{{ t.stats.played if t.stats else 0 }}" class="form-control" form="team-form-{{ t.id }}" />
+              <label class="admin-mini-label" for="team-played-{{ t.id }}">Played</label>
+              <input id="team-played-{{ t.id }}" name="played" type="number" min="0" value="{{ t.stats.played if t.stats else 0 }}" class="form-control" form="team-form-{{ t.id }}" />
             </div>
             <div>
-              <label class="admin-mini-label">Won</label>
-              <input name="won" type="number" min="0" value="{{ t.stats.won if t.stats else 0 }}" class="form-control" form="team-form-{{ t.id }}" />
+              <label class="admin-mini-label" for="team-won-{{ t.id }}">Won</label>
+              <input id="team-won-{{ t.id }}" name="won" type="number" min="0" value="{{ t.stats.won if t.stats else 0 }}" class="form-control" form="team-form-{{ t.id }}" />
             </div>
             <div>
-              <label class="admin-mini-label">Lost</label>
-              <input name="lost" type="number" min="0" value="{{ t.stats.lost if t.stats else 0 }}" class="form-control" form="team-form-{{ t.id }}" />
+              <label class="admin-mini-label" for="team-lost-{{ t.id }}">Lost</label>
+              <input id="team-lost-{{ t.id }}" name="lost" type="number" min="0" value="{{ t.stats.lost if t.stats else 0 }}" class="form-control" form="team-form-{{ t.id }}" />
             </div>
             <div>
-              <label class="admin-mini-label">Points</label>
-              <input name="points" type="number" min="0" value="{{ t.stats.points if t.stats else 0 }}" class="form-control" form="team-form-{{ t.id }}" />
+              <label class="admin-mini-label" for="team-points-{{ t.id }}">Points</label>
+              <input id="team-points-{{ t.id }}" name="points" type="number" min="0" value="{{ t.stats.points if t.stats else 0 }}" class="form-control" form="team-form-{{ t.id }}" />
             </div>
           </div>
         </td>
         <td style="min-width:180px;">
-          <label class="admin-mini-label">Top Performer (Optional)</label>
-          <input name="top_performer" value="{{ t_extra.get('Top Performer', '') }}" class="form-control" style="margin-bottom:6px;" placeholder="e.g. Arjun (42 runs)" form="team-form-{{ t.id }}" />
-          <label class="admin-mini-label">Team Highlight (Optional)</label>
-          <input name="extra_note" value="{{ t_extra.get('Highlight', '') }}" class="form-control" placeholder="e.g. Net Run Rate +1.2" form="team-form-{{ t.id }}" />
+          <label class="admin-mini-label" for="team-top-performer-{{ t.id }}">Top Performer (Optional)</label>
+          <input id="team-top-performer-{{ t.id }}" name="top_performer" value="{{ t_extra.get('Top Performer', '') }}" class="form-control" style="margin-bottom:6px;" placeholder="e.g. Arjun (42 runs)" form="team-form-{{ t.id }}" />
+          <label class="admin-mini-label" for="team-extra-note-{{ t.id }}">Team Highlight (Optional)</label>
+          <input id="team-extra-note-{{ t.id }}" name="extra_note" value="{{ t_extra.get('Highlight', '') }}" class="form-control" placeholder="e.g. Net Run Rate +1.2" form="team-form-{{ t.id }}" />
         </td>
         <td>
           <div style="display:flex; flex-direction:column; gap:6px;">
@@ -515,8 +518,8 @@
         <div class="alert-banner" style="margin-bottom:8px;">
           {{ selected_event.name }} ({{ division_label(selected_division) }}) already has 8 / 8 teams. Choose which existing slot to replace:
         </div>
-        <label>Replace Existing {{ division_label(selected_division) }} Team Slot *</label>
-        <select name="replace_team_id" class="form-control" required>
+        <label for="wizard_replace_team_id">Replace Existing {{ division_label(selected_division) }} Team Slot *</label>
+        <select id="wizard_replace_team_id" name="replace_team_id" class="form-control" required>
           {% for old_tm in selected_teams|reverse %}
           <option value="{{ old_tm.id }}">{{ old_tm.name }}</option>
           {% endfor %}
@@ -524,16 +527,16 @@
       </div>
       {% endif %}
       <div class="form-field">
-        <label>Team Name *</label>
-        <input name="name" class="form-control" placeholder="e.g. CSE Titans XI" required />
+        <label for="wizard_team_name">Team Name *</label>
+        <input id="wizard_team_name" name="name" class="form-control" placeholder="e.g. CSE Titans XI" required />
       </div>
       <div class="form-field">
-        <label>Team Details</label>
-        <input name="details" class="form-control" placeholder="Department squad description" />
+        <label for="wizard_team_details">Team Details</label>
+        <input id="wizard_team_details" name="details" class="form-control" placeholder="Department squad description" />
       </div>
       <div class="form-field">
-        <label>Assign Captain (from {{ selected_event.name }} players)</label>
-        <select name="captain_player_id" class="form-control">
+        <label for="wizard_cap_player_id">Assign Captain (from {{ selected_event.name }} players)</label>
+        <select id="wizard_cap_player_id" name="captain_player_id" class="form-control">
           <option value="">-- Optional: Select Captain --</option>
           {% for ep in event_players %}
           <option value="{{ ep.id }}">{{ ep.full_name }} ({{ ep.roll_no }} • {{ ep.player_spec }})</option>
@@ -541,8 +544,8 @@
         </select>
       </div>
       <div class="form-field">
-        <label>Assign Vice-Captain (from {{ selected_event.name }} players)</label>
-        <select name="vice_captain_player_id" class="form-control">
+        <label for="wizard_vc_player_id">Assign Vice-Captain (from {{ selected_event.name }} players)</label>
+        <select id="wizard_vc_player_id" name="vice_captain_player_id" class="form-control">
           <option value="">-- Optional: Select Vice-Captain --</option>
           {% for ep in event_players %}
           <option value="{{ ep.id }}">{{ ep.full_name }} ({{ ep.roll_no }} • {{ ep.player_spec }})</option>
@@ -550,25 +553,25 @@
         </select>
       </div>
       <div class="form-field">
-        <label>Captain Name Fallback (if no player picked)</label>
-        <input name="captain" class="form-control" placeholder="Optional manual captain label" />
+        <label for="wizard_cap_fallback">Captain Name Fallback (if no player picked)</label>
+        <input id="wizard_cap_fallback" name="captain" class="form-control" placeholder="Optional manual captain label" />
       </div>
       <div class="form-field">
-        <label>Vice-Captain Name Fallback (Optional)</label>
-        <input name="vice_captain" class="form-control" placeholder="Optional manual vice-captain label" />
+        <label for="wizard_vc_fallback">Vice-Captain Name Fallback (Optional)</label>
+        <input id="wizard_vc_fallback" name="vice_captain" class="form-control" placeholder="Optional manual vice-captain label" />
       </div>
 
       <div style="grid-column:1 / -1; margin-top:4px;">
-        <label style="display:block; font-size:12px; font-weight:700; color:var(--maroon); margin-bottom:8px;">
+        <span style="display:block; font-size:12px; font-weight:700; color:var(--maroon); margin-bottom:8px;">
           Registered {{ selected_gender|title }} Players for {{ selected_event.name }} ({{ event_players|length }} found):
-        </label>
+        </span>
         {% if event_players %}
         <div class="wizard-players-grid">
           {% for ep in event_players %}
           <label class="wizard-player-card">
             <input type="checkbox" name="player_ids" value="{{ ep.id }}" />
             {% if ep.photo_url %}
-            <img src="{{ ep.photo_url }}" alt="{{ ep.full_name }}" class="player-avatar" loading="lazy" />
+            <img src="{{ ep.photo_url }}" alt="{{ ep.full_name }}" class="player-avatar" width="36" height="36" decoding="async" loading="lazy" />
             {% else %}
             <span class="player-avatar player-avatar-fallback" aria-hidden="true">{{ ep.full_name[:1]|upper }}</span>
             {% endif %}
@@ -576,7 +579,7 @@
               <strong>{{ ep.full_name }} ({{ ep.roll_no }})</strong>
               <div style="font-size:12px;">{{ ep.year }} • {{ ep.department }} • <span style="color:var(--maroon); font-weight:600;">{{ ep.player_spec }}</span></div>
               {% if ep.team %}
-              <div style="font-size:11px; color:var(--terracotta); font-weight:600;">Currently in: {{ ep.team.name }}</div>
+              <div style="font-size:11px; color:var(--terracotta-text); font-weight:600;">Currently in: {{ ep.team.name }}</div>
               {% else %}
               <div style="font-size:11px; color:var(--espresso);">Available</div>
               {% endif %}
@@ -602,10 +605,10 @@
     <h4 style="margin:0 0 10px; color:var(--maroon);">Edit Event Details: {{ selected_event.name }}</h4>
     <form method="post" action="/admin/events/{{ selected_event.id }}/update" class="form-grid">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-      <div class="form-field"><label>Event Name</label><input name="name" value="{{ selected_event.name }}" class="form-control" required /></div>
-      <div class="form-field"><label>Subtitle</label><input name="subtitle" value="{{ selected_event.subtitle }}" class="form-control" /></div>
-      <div class="form-field"><label>Order</label><input name="display_order" type="number" value="{{ selected_event.display_order }}" class="form-control" /></div>
-      <div class="form-field" style="grid-column:1 / -1;"><label>Description</label><textarea name="description" class="form-control" rows="2">{{ selected_event.description }}</textarea></div>
+      <div class="form-field"><label for="edit_event_name">Event Name</label><input id="edit_event_name" name="name" value="{{ selected_event.name }}" class="form-control" required /></div>
+      <div class="form-field"><label for="edit_event_subtitle">Subtitle</label><input id="edit_event_subtitle" name="subtitle" value="{{ selected_event.subtitle }}" class="form-control" /></div>
+      <div class="form-field"><label for="edit_event_order">Order</label><input id="edit_event_order" name="display_order" type="number" value="{{ selected_event.display_order }}" class="form-control" /></div>
+      <div class="form-field" style="grid-column:1 / -1;"><label for="edit_event_description">Description</label><textarea id="edit_event_description" name="description" class="form-control" rows="2">{{ selected_event.description }}</textarea></div>
       <div><button type="submit" class="btn btn-gold btn-sm">Save Event Details</button></div>
     </form>
   </div>
@@ -676,7 +679,7 @@
           </td>
           {% if m.round_name == 'round1' %}
           <td>
-            <select name="team1_id" class="form-control" form="match-form-{{ slot }}">
+            <select id="match-{{ slot }}-team1" name="team1_id" class="form-control" form="match-form-{{ slot }}" aria-label="{{ slot_labels.get(slot, slot) }} Team 1">
               <option value="">-- Select --</option>
               {% for t in selected_teams %}
               <option value="{{ t.id }}" {% if m.team1_id == t.id %}selected{% endif %}>{{ t.name }}</option>
@@ -684,7 +687,7 @@
             </select>
           </td>
           <td>
-            <select name="team2_id" class="form-control" form="match-form-{{ slot }}">
+            <select id="match-{{ slot }}-team2" name="team2_id" class="form-control" form="match-form-{{ slot }}" aria-label="{{ slot_labels.get(slot, slot) }} Team 2">
               <option value="">-- Select --</option>
               {% for t in selected_teams %}
               <option value="{{ t.id }}" {% if m.team2_id == t.id %}selected{% endif %}>{{ t.name }}</option>
@@ -701,9 +704,9 @@
             <strong>{{ t2.name if t2 else "Winner of Previous Round" }}</strong>
           </td>
           {% endif %}
-          <td><input name="score" value="{{ m.score }}" class="form-control" placeholder="e.g. 164/4 vs 151/8" form="match-form-{{ slot }}" /></td>
+          <td><input id="match-{{ slot }}-score" name="score" value="{{ m.score }}" class="form-control" placeholder="e.g. 164/4 vs 151/8" form="match-form-{{ slot }}" aria-label="{{ slot_labels.get(slot, slot) }} Final Score" /></td>
           <td>
-            <select name="winner_id" class="form-control" form="match-form-{{ slot }}">
+            <select id="match-{{ slot }}-winner" name="winner_id" class="form-control" form="match-form-{{ slot }}" aria-label="{{ slot_labels.get(slot, slot) }} Winner">
               <option value="">-- Not Played Yet --</option>
               {% for t in selected_teams %}
                 {% if t.id == m.team1_id or t.id == m.team2_id %}
@@ -730,29 +733,29 @@
   <form method="post" action="/admin/tabs/create" class="form-grid" data-ai-scope>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" data-admin-csrf />
     <div class="form-field">
-      <label>Tab Title</label>
-      <input name="title" class="form-control" placeholder="e.g. Sponsors" required />
+      <label for="new_tab_title">Tab Title</label>
+      <input id="new_tab_title" name="title" class="form-control" placeholder="e.g. Sponsors" required />
     </div>
     <div class="form-field">
-      <label>Display Order</label>
-      <input name="display_order" type="number" class="form-control" value="5" />
+      <label for="new_tab_order">Display Order</label>
+      <input id="new_tab_order" name="display_order" type="number" class="form-control" value="5" />
     </div>
     <div class="form-field">
-      <label>Who Can View It?</label>
-      <select name="is_public" class="form-control">
+      <label for="new_tab_visibility">Who Can View It?</label>
+      <select id="new_tab_visibility" name="is_public" class="form-control">
         <option value="true">Public (All Students &amp; Visitors)</option>
         <option value="false">Private (Admin Only)</option>
       </select>
     </div>
     <div class="form-field" style="grid-column:1 / -1;">
       <div class="ai-field-head">
-        <label style="margin:0;">Page Content</label>
+        <label for="new_tab_content" style="margin:0;">Page Content</label>
         <div class="ai-toolbar">
-          <button type="button" class="btn btn-sm btn-maroon" data-ai-enhance>✨ AI Enhance</button>
-          <button type="button" class="btn btn-sm btn-ghost" data-ai-undo hidden>↩ Undo</button>
+          <button type="button" class="btn btn-sm btn-maroon" data-ai-enhance><span aria-hidden="true">✨</span> AI Enhance</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-ai-undo hidden><span aria-hidden="true">↩</span> Undo</button>
         </div>
       </div>
-      <textarea name="content" class="form-control" rows="4" placeholder="Enter draft rules, instructions, or circular notice, then click ✨ AI Enhance to fix grammar &amp; polish sentences."></textarea>
+      <textarea id="new_tab_content" name="content" class="form-control" rows="4" placeholder="Enter draft rules, instructions, or circular notice, then click AI Enhance to fix grammar &amp; polish sentences."></textarea>
       <div class="ai-status-msg" data-ai-status aria-live="polite"></div>
     </div>
     <div>
@@ -779,23 +782,23 @@
         <td>
           <form id="tab-form-{{ t.id }}" method="post" action="/admin/tabs/{{ t.id }}/update"></form>
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}" form="tab-form-{{ t.id }}" data-admin-csrf />
-          <input name="title" value="{{ t.title }}" class="form-control" form="tab-form-{{ t.id }}" {% if t.is_fixed %}readonly{% endif %} />
+          <input id="tab-{{ t.id }}-title" name="title" value="{{ t.title }}" class="form-control" form="tab-form-{{ t.id }}" aria-label="Title for {{ t.title }}" {% if t.is_fixed %}readonly{% endif %} />
           {% if t.is_fixed %}<small style="color:var(--maroon);">Fixed System Tab</small>{% endif %}
         </td>
         <td style="width:90px;">
-          <input name="display_order" type="number" value="{{ t.display_order }}" class="form-control" form="tab-form-{{ t.id }}" />
+          <input id="tab-{{ t.id }}-order" name="display_order" type="number" value="{{ t.display_order }}" class="form-control" form="tab-form-{{ t.id }}" aria-label="Display order for {{ t.title }}" />
         </td>
         <td style="width:140px;">
-          <select name="is_public" class="form-control" form="tab-form-{{ t.id }}">
+          <select id="tab-{{ t.id }}-visibility" name="is_public" class="form-control" form="tab-form-{{ t.id }}" aria-label="Visibility for {{ t.title }}">
             <option value="true" {% if t.is_public %}selected{% endif %}>Public</option>
             <option value="false" {% if not t.is_public %}selected{% endif %}>Private</option>
           </select>
         </td>
         <td style="min-width:280px;">
-          <textarea name="content" class="form-control" rows="3" form="tab-form-{{ t.id }}">{{ t.content }}</textarea>
+          <textarea id="tab-{{ t.id }}-content" name="content" class="form-control" rows="3" form="tab-form-{{ t.id }}" aria-label="Content for {{ t.title }}">{{ t.content }}</textarea>
           <div class="ai-toolbar" style="margin-top:6px;">
-            <button type="button" class="btn btn-sm btn-maroon" data-ai-enhance>✨ AI Enhance</button>
-            <button type="button" class="btn btn-sm btn-ghost" data-ai-undo hidden>↩ Undo</button>
+            <button type="button" class="btn btn-sm btn-maroon" data-ai-enhance><span aria-hidden="true">✨</span> AI Enhance</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-ai-undo hidden><span aria-hidden="true">↩</span> Undo</button>
           </div>
           <div class="ai-status-msg" data-ai-status aria-live="polite"></div>
         </td>
@@ -854,8 +857,8 @@
                 data-ai-enhance
                 data-ai-mode="ticker"
                 data-ai-title="Scrolling Marquee Announcement 1"
-              >✨ AI Enhance</button>
-              <button type="button" class="btn btn-sm btn-ghost" data-ai-undo hidden>↩ Undo</button>
+              ><span aria-hidden="true">✨</span> AI Enhance</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-ai-undo hidden><span aria-hidden="true">↩</span> Undo</button>
             </div>
           </div>
           <textarea
@@ -893,8 +896,8 @@
                 data-ai-enhance
                 data-ai-mode="ticker"
                 data-ai-title="Scrolling Marquee Announcement 2"
-              >✨ AI Enhance</button>
-              <button type="button" class="btn btn-sm btn-ghost" data-ai-undo hidden>↩ Undo</button>
+              ><span aria-hidden="true">✨</span> AI Enhance</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-ai-undo hidden><span aria-hidden="true">↩</span> Undo</button>
             </div>
           </div>
           <textarea
@@ -916,24 +919,24 @@
 </div>
 
 <div class="glass-panel" style="padding:20px; margin-bottom:20px;">
-  <h3 style="margin-top:0; color:var(--maroon);">Upload New Homepage Banner Slide (JPG / PNG / WebP, max 5 MB)</h3>
+  <h3 style="margin-top:0; color:var(--maroon);">Upload New Homepage Banner Slide (JPG / PNG / WebP, max {{ max_upload_mb|default('3.5', true) }} MB)</h3>
   <form method="post" action="/admin/slides/create" enctype="multipart/form-data" class="form-grid">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
     <div class="form-field">
-      <label>Slide Title</label>
-      <input name="title" class="form-control" required />
+      <label for="new_slide_title">Slide Title</label>
+      <input id="new_slide_title" name="title" class="form-control" required />
     </div>
     <div class="form-field">
-      <label>Caption</label>
-      <input name="caption" class="form-control" />
+      <label for="new_slide_caption">Caption</label>
+      <input id="new_slide_caption" name="caption" class="form-control" />
     </div>
     <div class="form-field">
-      <label>Order</label>
-      <input name="display_order" type="number" value="{{ slides|length + 1 }}" class="form-control" />
+      <label for="new_slide_order">Order</label>
+      <input id="new_slide_order" name="display_order" type="number" value="{{ slides|length + 1 }}" class="form-control" />
     </div>
     <div class="form-field">
-      <label>Image File</label>
-      <input name="image" type="file" accept=".jpg,.jpeg,.png,.webp" class="form-control" required />
+      <label for="new_slide_image">Image File</label>
+      <input id="new_slide_image" name="image" type="file" accept=".jpg,.jpeg,.png,.webp" class="form-control" required />
     </div>
     <div><button type="submit" class="btn btn-gold">Upload Slide</button></div>
   </form>
@@ -957,21 +960,21 @@
         <td style="width:140px;">
           <form id="slide-form-{{ s.id }}" method="post" action="/admin/slides/{{ s.id }}/update" enctype="multipart/form-data"></form>
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}" form="slide-form-{{ s.id }}" />
-          <img src="{{ s.image_path }}" alt="{{ s.title }}" style="width:130px; height:68px; object-fit:cover; border-radius:6px;" />
+          <img src="{{ s.image_path }}" alt="{{ s.title }}" width="130" height="68" decoding="async" style="width:130px; height:68px; object-fit:cover; border-radius:6px;" />
         </td>
         <td>
-          <input name="title" value="{{ s.title }}" class="form-control" style="margin-bottom:6px;" form="slide-form-{{ s.id }}" />
-          <input name="caption" value="{{ s.caption }}" class="form-control" form="slide-form-{{ s.id }}" />
+          <input id="slide-{{ s.id }}-title" name="title" value="{{ s.title }}" class="form-control" style="margin-bottom:6px;" form="slide-form-{{ s.id }}" aria-label="Slide {{ s.id }} title" />
+          <input id="slide-{{ s.id }}-caption" name="caption" value="{{ s.caption }}" class="form-control" form="slide-form-{{ s.id }}" aria-label="Slide {{ s.id }} caption" />
         </td>
         <td style="width:130px;">
-          <input name="display_order" type="number" value="{{ s.display_order }}" class="form-control" style="margin-bottom:6px;" form="slide-form-{{ s.id }}" />
-          <select name="active" class="form-control" form="slide-form-{{ s.id }}">
+          <input id="slide-{{ s.id }}-order" name="display_order" type="number" value="{{ s.display_order }}" class="form-control" style="margin-bottom:6px;" form="slide-form-{{ s.id }}" aria-label="Slide {{ s.id }} display order" />
+          <select id="slide-{{ s.id }}-active" name="active" class="form-control" form="slide-form-{{ s.id }}" aria-label="Slide {{ s.id }} visibility">
             <option value="true" {% if s.active %}selected{% endif %}>Visible</option>
             <option value="false" {% if not s.active %}selected{% endif %}>Hidden</option>
           </select>
         </td>
         <td>
-          <input name="image" type="file" accept=".jpg,.jpeg,.png,.webp" class="form-control" form="slide-form-{{ s.id }}" />
+          <input id="slide-{{ s.id }}-image" name="image" type="file" accept=".jpg,.jpeg,.png,.webp" class="form-control" form="slide-form-{{ s.id }}" aria-label="Replace image for slide {{ s.id }}" />
         </td>
         <td>
           <div style="display:flex; gap:6px;">
@@ -998,7 +1001,7 @@
   </div>
   <form method="post" action="/admin/finance/visibility" style="display:flex; gap:10px; align-items:center;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-    <select name="finance_is_public" class="form-control" style="width:auto;">
+    <select id="finance_is_public" name="finance_is_public" class="form-control" style="width:auto;" aria-label="Finance visibility">
       <option value="true" {% if finance_is_public %}selected{% endif %}>Public (Default)</option>
       <option value="false" {% if not finance_is_public %}selected{% endif %}>Private (Admin Only)</option>
     </select>
@@ -1009,7 +1012,7 @@
 <div class="kpi-grid-3">
   <div class="kpi-card glass-panel"><div class="kpi-label">Total Budget</div><div class="kpi-value">₹ {{ "{:,.2f}".format(finance.total_budget) }}</div></div>
   <div class="kpi-card glass-panel"><div class="kpi-label">Total Spent</div><div class="kpi-value">₹ {{ "{:,.2f}".format(finance.total_spent) }}</div></div>
-  <div class="kpi-card glass-panel "><div class="kpi-label">Balance</div><div class="kpi-value">₹ {{ "{:,.2f}".format(finance.balance) }}</div></div>
+  <div class="kpi-card glass-panel"><div class="kpi-label">Balance</div><div class="kpi-value">₹ {{ "{:,.2f}".format(finance.balance) }}</div></div>
 </div>
 
 <div class="glass-panel" style="padding:18px 20px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
@@ -1039,17 +1042,17 @@
   <h3 style="margin-top:0; color:var(--maroon);">Add Budget Allocation or Expense</h3>
   <form method="post" action="/admin/finance/create" class="form-grid">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-    <div class="form-field"><label>Title</label><input name="title" class="form-control" required /></div>
+    <div class="form-field"><label for="finance_entry_title">Title</label><input id="finance_entry_title" name="title" class="form-control" required /></div>
     <div class="form-field">
-      <label>Entry Type</label>
-      <select name="entry_type" class="form-control">
+      <label for="finance_entry_type">Entry Type</label>
+      <select id="finance_entry_type" name="entry_type" class="form-control">
         <option value="expense">Expense (-)</option>
         <option value="budget">Budget Allocation (+)</option>
       </select>
     </div>
-    <div class="form-field"><label>Amount (₹)</label><input name="amount" type="number" step="0.01" min="0" class="form-control" required /></div>
-    <div class="form-field"><label>Date</label><input name="expense_date" type="date" class="form-control" /></div>
-    <div class="form-field" style="grid-column:1 / -1;"><label>Notes</label><input name="note" class="form-control" /></div>
+    <div class="form-field"><label for="finance_entry_amount">Amount (₹)</label><input id="finance_entry_amount" name="amount" type="number" step="0.01" min="0" class="form-control" required /></div>
+    <div class="form-field"><label for="finance_entry_date">Date</label><input id="finance_entry_date" name="expense_date" type="date" class="form-control" /></div>
+    <div class="form-field" style="grid-column:1 / -1;"><label for="finance_entry_note">Notes</label><input id="finance_entry_note" name="note" class="form-control" /></div>
     <div><button type="submit" class="btn btn-gold">Add Entry</button></div>
   </form>
 </div>

@@ -4,14 +4,14 @@ import re
 import secrets
 import threading
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from fastapi import Depends, HTTPException, Request, status
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy.orm import Session
 
-from app.config import IS_VERCEL, SECRET_KEY
+from app.config import IS_VERCEL, SECRET_KEY, TRUST_PROXY_HEADERS
 from app.database import get_db
 from app.models import AdminUser, PlayerAccount
 
@@ -21,8 +21,28 @@ SESSION_MAX_AGE = 60 * 60 * 12  # 12 hours
 MAX_PASSWORD_CHARS = 128
 
 _ph = PasswordHasher()
-_serializer = URLSafeTimedSerializer(SECRET_KEY, salt="ashtayodh-admin-session")
-_player_serializer = URLSafeTimedSerializer(SECRET_KEY, salt="ashtayodh-player-session")
+_dummy_hash_lock = threading.Lock()
+_dummy_password_hash: str | None = None
+_serializer = URLSafeTimedSerializer(
+    SECRET_KEY,
+    salt="ashtayodh-admin-session",
+    signer_kwargs={"digest_method": hashlib.sha256},
+)
+_player_serializer = URLSafeTimedSerializer(
+    SECRET_KEY,
+    salt="ashtayodh-player-session",
+    signer_kwargs={"digest_method": hashlib.sha256},
+)
+
+
+def verify_dummy_password(plain_password: str) -> None:
+    """Run an Argon2id verify against a lazily initialized dummy hash for timing parity."""
+    global _dummy_password_hash
+    if _dummy_password_hash is None:
+        with _dummy_hash_lock:
+            if _dummy_password_hash is None:
+                _dummy_password_hash = _ph.hash("ashtayodh-dummy-timing-guard")
+    verify_password(_dummy_password_hash, plain_password or "invalid")
 
 
 def hash_password(password: str) -> str:
@@ -62,11 +82,17 @@ def _decode_token(serializer: URLSafeTimedSerializer, token: str) -> dict | None
 
 
 def create_session_token(
-    admin_id: int, username: str, csrf_token: str, pwd_fp: str = ""
+    admin_id: int, username: str, csrf_token: str, pwd_fp: str = "", session_version: int = 1
 ) -> str:
     return _create_token(
         _serializer,
-        {"uid": admin_id, "username": username, "csrf": csrf_token, "pwd": pwd_fp},
+        {
+            "uid": admin_id,
+            "username": username,
+            "csrf": csrf_token,
+            "pwd": pwd_fp,
+            "sv": int(session_version),
+        },
     )
 
 
@@ -75,11 +101,17 @@ def decode_session_token(token: str) -> dict | None:
 
 
 def create_player_session_token(
-    account_id: int, roll_no: str, csrf_token: str, pwd_fp: str = ""
+    account_id: int, roll_no: str, csrf_token: str, pwd_fp: str = "", session_version: int = 1
 ) -> str:
     return _create_token(
         _player_serializer,
-        {"uid": account_id, "roll_no": roll_no, "csrf": csrf_token, "pwd": pwd_fp},
+        {
+            "uid": account_id,
+            "roll_no": roll_no,
+            "csrf": csrf_token,
+            "pwd": pwd_fp,
+            "sv": int(session_version),
+        },
     )
 
 
@@ -142,12 +174,15 @@ def slugify(value: str) -> str:
 
 
 class SlidingWindowRateLimiter:
-    """Thread-safe sliding window limiter for login, AI, and PDF downloads."""
+    """Thread-safe, key-bounded sliding window limiter for login, AI, and PDF downloads."""
 
-    def __init__(self, max_requests: int, window_seconds: int) -> None:
+    MAX_KEYS = 4096
+
+    def __init__(self, max_requests: int, window_seconds: int, max_keys: int = MAX_KEYS) -> None:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
-        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self.max_keys = max_keys
+        self._hits: OrderedDict[str, deque[float]] = OrderedDict()
         self._lock = threading.Lock()
 
     def _prune_stale_buckets(self, cutoff: float) -> None:
@@ -162,6 +197,13 @@ class SlidingWindowRateLimiter:
         for k in stale_keys:
             del self._hits[k]
 
+    def _evict_if_full(self, key: str, cutoff: float) -> None:
+        if key in self._hits or len(self._hits) < self.max_keys:
+            return
+        self._prune_stale_buckets(cutoff)
+        while len(self._hits) >= self.max_keys:
+            self._hits.popitem(last=False)
+
     def is_limited(self, key: str) -> bool:
         """Check whether key has already reached the window limit without recording a hit."""
         now = time.monotonic()
@@ -175,6 +217,7 @@ class SlidingWindowRateLimiter:
             if not bucket:
                 del self._hits[key]
                 return False
+            self._hits.move_to_end(key)
             return len(bucket) >= self.max_requests
 
     def check_and_record(self, key: str) -> bool:
@@ -182,13 +225,23 @@ class SlidingWindowRateLimiter:
         cutoff = now - self.window_seconds
         with self._lock:
             self._prune_stale_buckets(cutoff)
-            bucket = self._hits[key]
+            self._evict_if_full(key, cutoff)
+            bucket = self._hits.get(key)
+            if bucket is None:
+                bucket = deque()
+                self._hits[key] = bucket
+            else:
+                self._hits.move_to_end(key)
             while bucket and bucket[0] < cutoff:
                 bucket.popleft()
             if len(bucket) >= self.max_requests:
                 return False
             bucket.append(now)
             return True
+
+    def reset(self, key: str) -> None:
+        with self._lock:
+            self._hits.pop(key, None)
 
     def clear(self) -> None:
         with self._lock:
@@ -206,6 +259,10 @@ def get_client_ip(request: Request) -> str:
         vercel_ip = request.headers.get("x-vercel-forwarded-for", "").split(",")[0].strip()
         if vercel_ip:
             return vercel_ip
+    elif TRUST_PROXY_HEADERS:
+        xff_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        if xff_ip:
+            return xff_ip
     return request.client.host if request.client else "unknown"
 
 
@@ -225,9 +282,19 @@ def get_player_session_data(request: Request) -> dict | None:
 
 def _matches_session_password(data: dict, password_hash: str) -> bool:
     token_fp = data.get("pwd")
-    if not token_fp:
-        return True
+    if not token_fp or not password_hash:
+        return False
     return hmac.compare_digest(str(token_fp), password_fingerprint(password_hash))
+
+
+def _matches_session_version(data: dict, session_version: int) -> bool:
+    token_sv = data.get("sv")
+    if token_sv is None or isinstance(token_sv, bool):
+        return False
+    try:
+        return int(token_sv) == int(session_version)
+    except (TypeError, ValueError):
+        return False
 
 
 def get_current_admin(
@@ -240,6 +307,7 @@ def get_current_admin(
     if (
         not admin
         or not _matches_session_password(data, admin.password_hash)
+        or not _matches_session_version(data, admin.session_version)
         or ("username" in data and not hmac.compare_digest(str(data["username"]), admin.username))
     ):
         return None
@@ -253,7 +321,11 @@ def get_current_player(
     if not data:
         return None
     player = db.get(PlayerAccount, data["uid"])
-    if not player or not _matches_session_password(data, player.password_hash):
+    if (
+        not player
+        or not _matches_session_password(data, player.password_hash)
+        or not _matches_session_version(data, player.session_version)
+    ):
         return None
     return player
 

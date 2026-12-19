@@ -1,9 +1,12 @@
 import json
+import logging
 import math
 import re
 from sqlalchemy import delete, inspect, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, selectinload
+
+_logger = logging.getLogger(__name__)
 
 from app.config import ADMIN_PASSWORD, ADMIN_USERNAME
 from app.models import (
@@ -189,7 +192,7 @@ OFFICIAL_BRACKETS: dict[tuple[str, str], tuple[tuple[str, str, str], ...]] = {
     ),
 }
 
-CIRCULAR_CATALOG_VERSION = "admin-charan-2026-12-12-v10"
+CIRCULAR_CATALOG_VERSION = "audit-fixes-2026-12-19-v11"
 
 DEFAULT_TICKER_SETTINGS: dict[str, str] = {
     "ticker_badge_1": "LIVE",
@@ -453,22 +456,25 @@ def sync_bracket_advancement(
         match.winner_id = None
         return None
 
+    def _assign_slot_teams(match: Match, t1_id: int | None, t2_id: int | None) -> None:
+        if match.team1_id != t1_id or match.team2_id != t2_id:
+            match.team1_id = t1_id
+            match.team2_id = t2_id
+            match.score = ""
+
     for slot in ("R1_1", "R1_2", "R1_3", "R1_4"):
         _valid_winner(by_slot[slot])
 
     sf1 = by_slot["SF_1"]
-    sf1.team1_id = by_slot["R1_1"].winner_id
-    sf1.team2_id = by_slot["R1_2"].winner_id
+    _assign_slot_teams(sf1, by_slot["R1_1"].winner_id, by_slot["R1_2"].winner_id)
     _valid_winner(sf1)
 
     sf2 = by_slot["SF_2"]
-    sf2.team1_id = by_slot["R1_3"].winner_id
-    sf2.team2_id = by_slot["R1_4"].winner_id
+    _assign_slot_teams(sf2, by_slot["R1_3"].winner_id, by_slot["R1_4"].winner_id)
     _valid_winner(sf2)
 
     final_match = by_slot["FINAL"]
-    final_match.team1_id = sf1.winner_id
-    final_match.team2_id = sf2.winner_id
+    _assign_slot_teams(final_match, sf1.winner_id, sf2.winner_id)
     _valid_winner(final_match)
 
     db.flush()
@@ -770,12 +776,15 @@ def _apply_official_bracket_migration(db: Session, event: Event, division: str) 
 
 def sync_circular_catalog(db: Session) -> None:
     """Upgrade an existing database cleanly to match the Dec 2026 MLT & Allied Healthcare circular."""
-    if get_setting(db, "catalog_version") == CIRCULAR_CATALOG_VERSION:
+    prev_version = get_setting(db, "catalog_version")
+    if prev_version == CIRCULAR_CATALOG_VERSION:
         return
     if db.bind and not db.bind.dialect.name.startswith("sqlite"):
+        db.execute(text("SET LOCAL lock_timeout = '2000'"))
         db.execute(text("SELECT pg_advisory_xact_lock(80417202)"))
         db.expire_all()
-        if get_setting(db, "catalog_version") == CIRCULAR_CATALOG_VERSION:
+        prev_version = get_setting(db, "catalog_version")
+        if prev_version == CIRCULAR_CATALOG_VERSION:
             return
 
     setting_updates = {
@@ -906,15 +915,16 @@ def sync_circular_catalog(db: Session) -> None:
         s1.caption = ""
         s1.image_path = "/static/images/slide-1.jpg?v=2"
 
-    # Remove seeded placeholder demo expenses from older versions while keeping real admin entries intact
-    demo_expense_titles = (
-        "College Management Festival Grant",
-        "Alumni Cultural Sponsorship",
-        "Main Arena Stage, Lighting & Sound",
-        "Cricket Ground Turf & Match Kits",
-        "Trophies, Medals & Certificates",
-    )
-    db.execute(delete(Expense).where(Expense.title.in_(demo_expense_titles)))
+    # Remove seeded placeholder demo expenses ONLY when upgrading from pre-v8 catalogs
+    if not prev_version or re.search(r"-v([1-7])$", prev_version):
+        demo_expense_titles = (
+            "College Management Festival Grant",
+            "Alumni Cultural Sponsorship",
+            "Main Arena Stage, Lighting & Sound",
+            "Cricket Ground Turf & Match Kits",
+            "Trophies, Medals & Certificates",
+        )
+        db.execute(delete(Expense).where(Expense.title.in_(demo_expense_titles)))
 
     # Ensure default marquee ticker settings exist without overwriting Admin edits
     for key, default_val in DEFAULT_TICKER_SETTINGS.items():
@@ -947,6 +957,7 @@ def sync_circular_catalog(db: Session) -> None:
 def seed_initial_data(db: Session) -> None:
     """Idempotent seed for initial admin, settings, fixed tabs, slides, finance, and 8 events."""
     if db.bind and not db.bind.dialect.name.startswith("sqlite"):
+        db.execute(text("SET LOCAL lock_timeout = '2000'"))
         db.execute(text("SELECT pg_advisory_xact_lock(80417201)"))
     if not db.scalars(select(AdminUser)).first():
         db.add(
@@ -1062,7 +1073,7 @@ APP_PUBLIC_TABLES: tuple[str, ...] = (
 
 
 def enable_rls_on_tables(db_engine: Engine, table_names: list[str] | tuple[str, ...]) -> None:
-    """Enable PostgreSQL RLS one table per autocommit statement to prevent multi-table DDL deadlocks."""
+    """Enable PostgreSQL RLS one table per bounded transaction to prevent multi-table DDL deadlocks."""
     if db_engine.url.drivername.startswith("sqlite") or not table_names:
         return
     allowed = set(APP_PUBLIC_TABLES)
@@ -1070,16 +1081,15 @@ def enable_rls_on_tables(db_engine: Engine, table_names: list[str] | tuple[str, 
         if tbl not in allowed:
             continue
         try:
-            with db_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-                conn.execute(text("SET lock_timeout = '2000'"))
+            with db_engine.begin() as conn:
+                conn.execute(text("SET LOCAL lock_timeout = '2000'"))
                 conn.execute(text(f"ALTER TABLE public.{tbl} ENABLE ROW LEVEL SECURITY"))
-        except Exception:
-            # Another worker holds a concurrent lock or RLS already toggled; safe to skip until next check
-            pass
+        except Exception as exc:
+            _logger.warning("Could not enable RLS on public.%s: %s", tbl, exc)
 
 
 def ensure_schema_columns(db_engine: Engine) -> None:
-    """Safely add new columns and enable PostgreSQL RLS on Supabase public tables."""
+    """Safely add new columns, indexes, and enable PostgreSQL RLS on Supabase public tables."""
     inspector = inspect(db_engine)
     tables = set(inspector.get_table_names())
     is_sqlite = db_engine.url.drivername.startswith("sqlite")
@@ -1087,11 +1097,26 @@ def ensure_schema_columns(db_engine: Engine) -> None:
     def _add_col_if_missing(table: str, existing_cols: set[str], col: str, ddl: str) -> None:
         if col in existing_cols:
             return
-        with db_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        with db_engine.begin() as conn:
             if not is_sqlite:
-                conn.execute(text("SET lock_timeout = '2000'"))
+                conn.execute(text("SET LOCAL lock_timeout = '2000'"))
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {ddl}"))
 
+    def _create_index_if_missing(index_name: str, table: str, cols_sql: str, unique: bool = False) -> None:
+        if table not in tables:
+            return
+        kind = "UNIQUE INDEX" if unique else "INDEX"
+        try:
+            with db_engine.begin() as conn:
+                if not is_sqlite:
+                    conn.execute(text("SET LOCAL lock_timeout = '2000'"))
+                conn.execute(text(f"CREATE {kind} IF NOT EXISTS {index_name} ON {table} ({cols_sql})"))
+        except Exception as exc:
+            _logger.warning("Could not create index %s on %s: %s", index_name, table, exc)
+
+    if "admins" in tables:
+        admin_cols = {c["name"] for c in inspector.get_columns("admins")}
+        _add_col_if_missing("admins", admin_cols, "session_version", "session_version INTEGER NOT NULL DEFAULT 1")
     if "teams" in tables:
         team_cols = {c["name"] for c in inspector.get_columns("teams")}
         _add_col_if_missing("teams", team_cols, "vice_captain", "vice_captain VARCHAR(100) NOT NULL DEFAULT ''")
@@ -1103,10 +1128,32 @@ def ensure_schema_columns(db_engine: Engine) -> None:
     if "player_accounts" in tables:
         acc_cols = {c["name"] for c in inspector.get_columns("player_accounts")}
         _add_col_if_missing("player_accounts", acc_cols, "gender", "gender VARCHAR(16) NOT NULL DEFAULT 'boys'")
+        _add_col_if_missing("player_accounts", acc_cols, "session_version", "session_version INTEGER NOT NULL DEFAULT 1")
     if "player_registrations" in tables:
         reg_cols = {c["name"] for c in inspector.get_columns("player_registrations")}
         _add_col_if_missing("player_registrations", reg_cols, "photo_url", "photo_url VARCHAR(500) NOT NULL DEFAULT ''")
         _add_col_if_missing("player_registrations", reg_cols, "gender", "gender VARCHAR(16) NOT NULL DEFAULT 'boys'")
+
+    _create_index_if_missing("ix_teams_event_id", "teams", "event_id")
+    _create_index_if_missing("ix_matches_event_id", "matches", "event_id")
+    _create_index_if_missing("ix_matches_team1_id", "matches", "team1_id")
+    _create_index_if_missing("ix_matches_team2_id", "matches", "team2_id")
+    _create_index_if_missing("ix_matches_winner_id", "matches", "winner_id")
+    _create_index_if_missing("ix_player_registrations_account_id", "player_registrations", "account_id")
+    _create_index_if_missing("ix_player_registrations_team_id", "player_registrations", "team_id")
+    _create_index_if_missing("ix_player_registrations_photo_url", "player_registrations", "photo_url")
+
+    if "matches" in tables:
+        existing_uqs = {uq.get("name") for uq in inspector.get_unique_constraints("matches")}
+        existing_ixs = {ix.get("name") for ix in inspector.get_indexes("matches")}
+        if "uq_match_event_div_slot" not in existing_uqs and "uq_match_event_div_slot" not in existing_ixs:
+            _create_index_if_missing(
+                "uq_match_event_div_slot",
+                "matches",
+                "event_id, division, match_slot",
+                unique=True,
+            )
+
     enable_rls_on_tables(db_engine, [tbl for tbl in APP_PUBLIC_TABLES if tbl in tables])
 
 
@@ -1189,7 +1236,17 @@ def set_player_team_role(
     return issued_now
 
 
-_LEADERSHIP_ROLL_RE = re.compile(r"\([A-Z0-9-]{3,}\)\s*$")
+_TRAILING_PAREN_RE = re.compile(r"\(([^()]{3,40})\)\s*$")
+
+
+def _is_auto_leadership_string(value: str, known_rolls: set[str]) -> bool:
+    match = _TRAILING_PAREN_RE.search(value or "")
+    if not match:
+        return False
+    tag = match.group(1).strip().upper()
+    if tag in known_rolls:
+        return True
+    return bool(re.fullmatch(r"[A-Z0-9-]{3,}", tag) and any(ch.isdigit() for ch in tag))
 
 
 def sync_team_leadership(db: Session, team: Team) -> None:
@@ -1199,13 +1256,28 @@ def sync_team_leadership(db: Session, team: Team) -> None:
     ).all()
     cap = next((p for p in squad if p.team_role == "captain"), None)
     vcap = next((p for p in squad if p.team_role == "vice_captain"), None)
+
+    known_rolls: set[str] = set()
+    needs_roll_lookup = (
+        (not cap and _TRAILING_PAREN_RE.search(team.captain or ""))
+        or (not vcap and _TRAILING_PAREN_RE.search(team.vice_captain or ""))
+    )
+    if needs_roll_lookup:
+        known_rolls = {
+            (r or "").strip().upper()
+            for r in db.scalars(
+                select(PlayerRegistration.roll_no).where(PlayerRegistration.event_id == team.event_id)
+            ).all()
+            if r
+        }
+
     if cap:
-        team.captain = f"{cap.full_name} ({cap.roll_no})"
-    elif _LEADERSHIP_ROLL_RE.search(team.captain or ""):
+        team.captain = f"{cap.full_name} ({cap.roll_no})"[:100]
+    elif _is_auto_leadership_string(team.captain or "", known_rolls):
         team.captain = ""
     if vcap:
-        team.vice_captain = f"{vcap.full_name} ({vcap.roll_no})"
-    elif _LEADERSHIP_ROLL_RE.search(team.vice_captain or ""):
+        team.vice_captain = f"{vcap.full_name} ({vcap.roll_no})"[:100]
+    elif _is_auto_leadership_string(team.vice_captain or "", known_rolls):
         team.vice_captain = ""
     db.flush()
 

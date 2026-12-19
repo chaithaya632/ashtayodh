@@ -1,20 +1,28 @@
 from collections.abc import Generator
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
-from app.config import DATABASE_URL
+from app.config import DATABASE_URL, IS_VERCEL
 
 is_sqlite = DATABASE_URL.startswith("sqlite")
-engine_kwargs: dict = {"pool_pre_ping": True}
+engine_kwargs: dict = {}
 if is_sqlite:
+    engine_kwargs["pool_pre_ping"] = True
     engine_kwargs["connect_args"] = {"check_same_thread": False}
 elif "postgresql" in DATABASE_URL:
-    # Safe for Supabase Transaction/Session pooler (PgBouncer) on serverless runtimes
-    engine_kwargs["pool_size"] = 3
-    engine_kwargs["max_overflow"] = 7
-    engine_kwargs["pool_timeout"] = 15
-    engine_kwargs["pool_recycle"] = 180
+    if IS_VERCEL:
+        # NullPool avoids exhausting Supabase PgBouncer across concurrent serverless Lambdas
+        engine_kwargs["poolclass"] = NullPool
+    else:
+        engine_kwargs["pool_pre_ping"] = True
+        engine_kwargs["pool_size"] = 3
+        engine_kwargs["max_overflow"] = 7
+        engine_kwargs["pool_timeout"] = 15
+        engine_kwargs["pool_recycle"] = 180
     engine_kwargs["connect_args"] = {"prepare_threshold": None, "connect_timeout": 10}
+else:
+    engine_kwargs["pool_pre_ping"] = True
 
 engine = create_engine(DATABASE_URL, **engine_kwargs)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)

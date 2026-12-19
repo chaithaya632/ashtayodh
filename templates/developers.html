@@ -7,7 +7,7 @@
   <span class="corner-filigree tr" aria-hidden="true"></span>
   <div>
     <span class="arena-kicker">2-MEMBER DEVELOPMENT TEAM • HIRE OR COLLABORATE</span>
-    <h2>Website Creators — 2-Member Team</h2>
+    <h1>Website Creators — 2-Member Team</h1>
     <p class="section-sub">
       Designed, engineered, and deployed together by a dedicated <strong>2-member development team</strong> (Software, AI, Full Stack &amp; Application Security). Reach out to build your custom website, event portal, or AI system.
     </p>
@@ -26,16 +26,19 @@
     <div class="dev-full-head">
       <div class="dev-person-row">
         <img
-          src="{{ dev.photo_url }}"
+          src="{{ dev.photo_url }}{% if '?' not in dev.photo_url and dev.photo_url.startswith('/static/images/') %}?v=1{% endif %}"
           alt="{{ dev.name }} portrait"
           class="dev-avatar dev-avatar-lg{% if dev.featured %} is-featured{% endif %}"
+          width="78"
+          height="78"
+          decoding="async"
           loading="lazy"
         />
         <div style="min-width:0; flex:1;">
           <span class="dev-member-tag{% if dev.featured %} is-featured{% endif %}">
             {{ dev.badge }}
           </span>
-          <h3>{{ dev.name }}</h3>
+          <h2>{{ dev.name }}</h2>
           <div class="dev-full-role">{{ dev.role }}</div>
           <div class="dev-full-edu">{{ dev.education }}</div>
           {% if dev.location %}
@@ -101,15 +104,18 @@
       title="Visit https://crackit.talariharsha.in/"
     >
       <img
-        src="/static/images/crackit-business-card.webp"
+        src="/static/images/crackit-business-card.webp?v=1"
         alt="Talari Harsha Vardhan Babu — CRACKIT AI Official Business Card"
         class="dev-business-card-full"
+        width="1024"
+        height="576"
+        decoding="async"
         loading="lazy"
       />
     </a>
     <div class="dev-card-showcase-info">
       <span class="arena-kicker">OFFICIAL BUSINESS CARD • CRACKIT AI • 2-MEMBER TEAM</span>
-      <h3>CRACKIT AI — Intelligent Brand Architecture &amp; Product Engineering</h3>
+      <h2>CRACKIT AI — Intelligent Brand Architecture &amp; Product Engineering</h2>
       <p>
         EST. 2024 • Where Creativity Meets Brand Strategy. Founded by <strong>Talari Harsha Vardhan Babu</strong> (Software Engineering, Generative AI &amp; LLM Integration) in partnership with <strong>Medisetti Chaitanya Swamy</strong> (Application Security &amp; Hardened Backend Systems).
       </p>

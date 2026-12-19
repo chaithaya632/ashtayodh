@@ -1,19 +1,41 @@
 document.addEventListener("DOMContentLoaded", () => {
   const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const scrollBehavior = prefersReducedMotion ? "auto" : "smooth";
 
-  // 0. Ensure silent looping background video plays smoothly & pauses when hidden
+  const cssEscape = (val) => {
+    if (window.CSS && typeof window.CSS.escape === "function") return window.CSS.escape(val);
+    return String(val).replace(/["\\]/g, "\\$&");
+  };
+
+  const renderInlineError = (container, message) => {
+    container.innerHTML = "";
+    const p = document.createElement("p");
+    p.className = "inline-error-alert";
+    p.setAttribute("role", "alert");
+    p.textContent = message;
+    container.appendChild(p);
+  };
+
+  // 0. Load silent looping background video only on capable desktop viewports
   const bgVideo = document.getElementById("epicBgVideo");
   if (bgVideo instanceof HTMLVideoElement) {
     bgVideo.muted = true;
     bgVideo.defaultMuted = true;
-    if (prefersReducedMotion) {
-      bgVideo.pause();
-    } else {
+    const saveData = Boolean(navigator.connection && navigator.connection.saveData);
+    const shouldLoadVideo = !prefersReducedMotion && !saveData && window.innerWidth >= 768;
+    const bgSource = bgVideo.querySelector("source[data-src]");
+    if (shouldLoadVideo && bgSource instanceof HTMLSourceElement && bgSource.dataset.src) {
+      bgSource.src = bgSource.dataset.src;
+      bgSource.removeAttribute("data-src");
+      bgVideo.load();
       bgVideo.play().catch(() => {});
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) bgVideo.pause();
         else bgVideo.play().catch(() => {});
       });
+    } else {
+      bgVideo.pause();
     }
   }
 
@@ -44,36 +66,48 @@ document.addEventListener("DOMContentLoaded", () => {
 
       let rafId = 0;
       const tick = () => {
-        if (!document.hidden) {
-          ctx.clearRect(0, 0, width, height);
-          for (const p of particles) {
-            p.x += p.vx + Math.sin(p.y * 0.01) * 0.14;
-            p.y += p.vy;
-            if (p.y < -12) {
-              p.y = height + 12;
-              p.x = Math.random() * width;
-            }
-            if (p.x < -12) p.x = width + 12;
-            if (p.x > width + 12) p.x = -12;
-
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-            ctx.fillStyle = p.gold
-              ? `rgba(254, 187, 96, ${p.alpha})`
-              : `rgba(222, 73, 51, ${p.alpha})`;
-            ctx.fill();
+        rafId = 0;
+        if (document.hidden) return;
+        ctx.clearRect(0, 0, width, height);
+        for (const p of particles) {
+          p.x += p.vx + Math.sin(p.y * 0.01) * 0.14;
+          p.y += p.vy;
+          if (p.y < -12) {
+            p.y = height + 12;
+            p.x = Math.random() * width;
           }
+          if (p.x < -12) p.x = width + 12;
+          if (p.x > width + 12) p.x = -12;
+
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fillStyle = p.gold
+            ? `rgba(254, 187, 96, ${p.alpha})`
+            : `rgba(222, 73, 51, ${p.alpha})`;
+          ctx.fill();
         }
         rafId = window.requestAnimationFrame(tick);
       };
-      rafId = window.requestAnimationFrame(tick);
-      window.addEventListener("beforeunload", () => window.cancelAnimationFrame(rafId));
+      const startEmbers = () => {
+        if (!rafId && !document.hidden) rafId = window.requestAnimationFrame(tick);
+      };
+      const stopEmbers = () => {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      };
+      startEmbers();
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) stopEmbers();
+        else startEmbers();
+      });
+      window.addEventListener("beforeunload", stopEmbers);
     }
   }
 
-  // 2. Museum Vitrine Pointer Light Refraction + Ember Trail & Click Burst FX
-  if (!prefersReducedMotion) {
-    const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  // 2. Museum Vitrine Pointer Light Refraction + Ember Trail & Click Burst FX (Fine Pointer Only)
+  if (!prefersReducedMotion && finePointer) {
     const fxCanvas = document.createElement("canvas");
     fxCanvas.id = "cursorFxCanvas";
     fxCanvas.setAttribute("aria-hidden", "true");
@@ -197,17 +231,30 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     };
 
+    let spotlightRaf = 0;
+    let pendingSpotlight = null;
+
     document.addEventListener(
       "pointermove",
       (e) => {
         const panel = e.target instanceof Element ? e.target.closest(".glass-panel") : null;
         if (panel instanceof HTMLElement) {
-          const rect = panel.getBoundingClientRect();
-          panel.style.setProperty("--mx", `${e.clientX - rect.left}px`);
-          panel.style.setProperty("--my", `${e.clientY - rect.top}px`);
+          pendingSpotlight = { panel, x: e.clientX, y: e.clientY };
+          if (!spotlightRaf) {
+            spotlightRaf = window.requestAnimationFrame(() => {
+              spotlightRaf = 0;
+              if (pendingSpotlight) {
+                const { panel: p, x, y } = pendingSpotlight;
+                const rect = p.getBoundingClientRect();
+                p.style.setProperty("--mx", `${x - rect.left}px`);
+                p.style.setProperty("--my", `${y - rect.top}px`);
+                pendingSpotlight = null;
+              }
+            });
+          }
         }
 
-        if (e.pointerType !== "mouse" && !finePointer) return;
+        if (e.pointerType !== "mouse") return;
 
         const moveDist = Math.hypot(e.clientX - lastTrailX, e.clientY - lastTrailY);
         if (moveDist >= 10) {
@@ -291,61 +338,101 @@ document.addEventListener("DOMContentLoaded", () => {
     }, true);
   }
 
-  // 2b. Lightweight Same-Origin Prefetch on Hover/Touch + Player Photo Preview
-  const prefetchedUrls = new Set();
-  const prefetchLink = (anchor) => {
-    if (!(anchor instanceof HTMLAnchorElement)) return;
-    const href = anchor.getAttribute("href") || "";
-    if (!href.startsWith("/") || href.startsWith("//") || href.startsWith("/#")) return;
-    if (
-      href.startsWith("/admin/logout") ||
-      href.startsWith("/player/logout") ||
-      href.endsWith(".pdf") ||
-      anchor.hasAttribute("data-load-event") ||
-      anchor.hasAttribute("data-select-tab")
-    ) {
-      return;
-    }
-    const cleanHref = href.split("#")[0];
-    if (!cleanHref || cleanHref === window.location.pathname || prefetchedUrls.has(cleanHref)) return;
-    prefetchedUrls.add(cleanHref);
-    const link = document.createElement("link");
-    link.rel = "prefetch";
-    link.as = "document";
-    link.href = cleanHref;
-    document.head.appendChild(link);
-  };
+  // 2b. Fallback Same-Origin Prefetch (when Speculation Rules are unsupported) + Player Photo Preview
+  const supportsSpeculationRules =
+    typeof HTMLScriptElement !== "undefined" &&
+    typeof HTMLScriptElement.supports === "function" &&
+    HTMLScriptElement.supports("speculationrules");
+  if (!supportsSpeculationRules) {
+    const prefetchedUrls = new Set();
+    const prefetchLink = (anchor) => {
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      const href = anchor.getAttribute("href") || "";
+      if (!href.startsWith("/") || href.startsWith("//") || href.startsWith("/#")) return;
+      if (
+        href === "/admin" ||
+        href.startsWith("/admin/") ||
+        href.startsWith("/player/") ||
+        href.startsWith("/partials/") ||
+        href.startsWith("/api/") ||
+        href.includes("/logout") ||
+        href.endsWith(".pdf") ||
+        anchor.hasAttribute("data-load-event") ||
+        anchor.hasAttribute("data-select-tab")
+      ) {
+        return;
+      }
+      const cleanHref = href.split("#")[0];
+      if (!cleanHref || cleanHref === window.location.pathname || prefetchedUrls.has(cleanHref)) return;
+      prefetchedUrls.add(cleanHref);
+      const link = document.createElement("link");
+      link.rel = "prefetch";
+      link.as = "document";
+      link.href = cleanHref;
+      document.head.appendChild(link);
+    };
 
-  document.addEventListener("pointerenter", (e) => {
-    if (e.target instanceof Element) prefetchLink(e.target.closest("a[href]"));
-  }, { capture: true, passive: true });
-  document.addEventListener("touchstart", (e) => {
-    if (e.target instanceof Element) prefetchLink(e.target.closest("a[href]"));
-  }, { capture: true, passive: true });
+    document.addEventListener("pointerenter", (e) => {
+      if (e.target instanceof Element) prefetchLink(e.target.closest("a[href]"));
+    }, { capture: true, passive: true });
+    document.addEventListener("touchstart", (e) => {
+      if (e.target instanceof Element) prefetchLink(e.target.closest("a[href]"));
+    }, { capture: true, passive: true });
+  }
 
   const playerPhotoInput = document.getElementById("photo");
   const playerPhotoPreview = document.getElementById("playerPhotoPreview");
   const playerPhotoPreviewImg = document.getElementById("playerPhotoPreviewImg");
+  const playerPhotoError = document.getElementById("playerPhotoError");
   if (
     playerPhotoInput instanceof HTMLInputElement &&
     playerPhotoPreview instanceof HTMLElement &&
     playerPhotoPreviewImg instanceof HTMLImageElement
   ) {
+    const MAX_PHOTO_BYTES = 3.5 * 1024 * 1024;
+    const ALLOWED_PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+    let currentPhotoObjectUrl = "";
+
+    const clearPhotoPreview = (errMsg = "") => {
+      if (currentPhotoObjectUrl) {
+        URL.revokeObjectURL(currentPhotoObjectUrl);
+        currentPhotoObjectUrl = "";
+      }
+      playerPhotoPreview.hidden = true;
+      playerPhotoPreviewImg.removeAttribute("src");
+      if (playerPhotoError instanceof HTMLElement) {
+        playerPhotoError.textContent = errMsg;
+        playerPhotoError.hidden = !errMsg;
+      }
+    };
+
     playerPhotoInput.addEventListener("change", () => {
       const file = playerPhotoInput.files && playerPhotoInput.files[0];
       if (!file) {
-        playerPhotoPreview.hidden = true;
-        playerPhotoPreviewImg.removeAttribute("src");
+        clearPhotoPreview("");
         return;
       }
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === "string") {
-          playerPhotoPreviewImg.src = reader.result;
-          playerPhotoPreview.hidden = false;
-        }
-      };
-      reader.readAsDataURL(file);
+      if (!ALLOWED_PHOTO_TYPES.has(file.type)) {
+        playerPhotoInput.value = "";
+        clearPhotoPreview("Please select a JPG, PNG, or WebP image file.");
+        return;
+      }
+      if (file.size > MAX_PHOTO_BYTES) {
+        playerPhotoInput.value = "";
+        clearPhotoPreview("Image is too large. Please upload a photo up to 3.5 MB.");
+        return;
+      }
+      clearPhotoPreview("");
+      currentPhotoObjectUrl = URL.createObjectURL(file);
+      playerPhotoPreviewImg.src = currentPhotoObjectUrl;
+      playerPhotoPreview.hidden = false;
+    });
+
+    window.addEventListener("pagehide", () => {
+      if (currentPhotoObjectUrl) {
+        URL.revokeObjectURL(currentPhotoObjectUrl);
+        currentPhotoObjectUrl = "";
+      }
     });
   }
 
@@ -368,77 +455,269 @@ document.addEventListener("DOMContentLoaded", () => {
     revealEls.forEach((el) => el.classList.add("is-visible"));
   }
 
-  // 4. Mobile Nav Toggle
+  // 4. Mobile Nav Toggle + Escape & Outside-Click Dismissal + Nav Dropdown ARIA Sync
   const navToggle = document.getElementById("navMobileToggle");
   const navList = document.getElementById("navTabsList");
+  const navWrapper = document.querySelector(".header-nav-wrapper");
+  const closeMobileNav = () => {
+    if (navList) navList.classList.remove("is-open");
+    if (navToggle) navToggle.setAttribute("aria-expanded", "false");
+  };
   if (navToggle && navList) {
     navToggle.addEventListener("click", () => {
       const open = navList.classList.toggle("is-open");
       navToggle.setAttribute("aria-expanded", String(open));
     });
+    document.addEventListener("click", (e) => {
+      if (!navList.classList.contains("is-open")) return;
+      if (navWrapper && e.target instanceof Node && !navWrapper.contains(e.target)) {
+        closeMobileNav();
+      }
+    });
   }
 
-  // 5. Hero Showcase Auto-Slider + Progress Bar
+  document.querySelectorAll(".nav-item").forEach((navItem) => {
+    const trigger = navItem.querySelector(":scope > .nav-link-trigger[aria-haspopup='true']");
+    if (!trigger) return;
+    const setExpanded = (val) => trigger.setAttribute("aria-expanded", String(val));
+    navItem.addEventListener("mouseenter", () => setExpanded(true));
+    navItem.addEventListener("mouseleave", () => setExpanded(false));
+    navItem.addEventListener("focusin", () => setExpanded(true));
+    navItem.addEventListener("focusout", (e) => {
+      if (!(e.relatedTarget instanceof Node) || !navItem.contains(e.relatedTarget)) {
+        setExpanded(false);
+      }
+    });
+  });
+
+  // 5. Hero Showcase Auto-Slider + Progress Bar + Pause/Play + Touch Swipe + Lazy Slide Images
   const sliderShell = document.getElementById("heroSlider");
   if (sliderShell) {
     const slides = Array.from(sliderShell.querySelectorAll(".hero-slide"));
     const dots = Array.from(sliderShell.querySelectorAll(".slider-dot"));
     const prevBtn = sliderShell.querySelector(".slider-arrow.prev");
     const nextBtn = sliderShell.querySelector(".slider-arrow.next");
+    const pauseBtn = sliderShell.querySelector(".slider-pause-btn");
     const progressBar = sliderShell.querySelector(".slider-progress-bar");
 
     if (slides.length > 0) {
       let current = 0;
       const DURATION = 5500;
-      let startTs = performance.now();
-      let paused = false;
+      let elapsedMs = 0;
+      let lastTickTs = performance.now();
+      let userPaused = prefersReducedMotion;
+      let hoverPaused = false;
+      let focusPaused = false;
+      let sliderRaf = 0;
 
-      const showSlide = (idx) => {
-        current = (idx + slides.length) % slides.length;
-        slides.forEach((el, i) => el.classList.toggle("is-active", i === current));
-        dots.forEach((el, i) => el.classList.toggle("is-active", i === current));
-        startTs = performance.now();
-        if (progressBar instanceof HTMLElement) progressBar.style.width = "0%";
+      const isPaused = () => userPaused || hoverPaused || focusPaused || document.hidden;
+
+      const loadSlideImage = (slideEl) => {
+        if (!slideEl) return;
+        const img = slideEl.querySelector("img[data-src]");
+        if (img instanceof HTMLImageElement && img.dataset.src) {
+          img.src = img.dataset.src;
+          img.removeAttribute("data-src");
+        }
+      };
+
+      const stopSliderLoop = () => {
+        if (sliderRaf) {
+          window.cancelAnimationFrame(sliderRaf);
+          sliderRaf = 0;
+        }
       };
 
       const stepProgress = (now) => {
-        if (!paused && slides.length > 1) {
-          const elapsed = now - startTs;
-          const pct = Math.min(100, (elapsed / DURATION) * 100);
-          if (progressBar instanceof HTMLElement) progressBar.style.width = `${pct}%`;
-          if (elapsed >= DURATION) showSlide(current + 1);
+        sliderRaf = 0;
+        if (isPaused() || slides.length <= 1) return;
+        elapsedMs += Math.max(0, now - lastTickTs);
+        lastTickTs = now;
+        const pct = Math.min(100, (elapsedMs / DURATION) * 100);
+        if (progressBar instanceof HTMLElement) progressBar.style.width = `${pct}%`;
+        if (elapsedMs >= DURATION) {
+          showSlide(current + 1);
+          return;
         }
-        window.requestAnimationFrame(stepProgress);
+        sliderRaf = window.requestAnimationFrame(stepProgress);
+      };
+
+      const syncSliderLoop = () => {
+        if (isPaused() || slides.length <= 1) {
+          stopSliderLoop();
+        } else if (!sliderRaf) {
+          lastTickTs = performance.now();
+          sliderRaf = window.requestAnimationFrame(stepProgress);
+        }
+      };
+
+      const syncPauseButton = () => {
+        if (!(pauseBtn instanceof HTMLButtonElement)) return;
+        pauseBtn.setAttribute("aria-pressed", String(userPaused));
+        pauseBtn.setAttribute("aria-label", userPaused ? "Play slideshow" : "Pause slideshow");
+        const iconEl = pauseBtn.querySelector("[data-pause-icon]");
+        const labelEl = pauseBtn.querySelector("[data-pause-label]");
+        if (iconEl) iconEl.textContent = userPaused ? "▶" : "❚❚";
+        if (labelEl) labelEl.textContent = userPaused ? "Play" : "Pause";
+      };
+
+      const showSlide = (idx) => {
+        current = (idx + slides.length) % slides.length;
+        loadSlideImage(slides[current]);
+        loadSlideImage(slides[(current + 1) % slides.length]);
+        slides.forEach((el, i) => el.classList.toggle("is-active", i === current));
+        dots.forEach((el, i) => {
+          const active = i === current;
+          el.classList.toggle("is-active", active);
+          el.setAttribute("aria-selected", String(active));
+          el.setAttribute("tabindex", active ? "0" : "-1");
+        });
+        elapsedMs = 0;
+        lastTickTs = performance.now();
+        if (progressBar instanceof HTMLElement) progressBar.style.width = "0%";
+        syncSliderLoop();
       };
 
       if (prevBtn) prevBtn.addEventListener("click", () => showSlide(current - 1));
       if (nextBtn) nextBtn.addEventListener("click", () => showSlide(current + 1));
-      dots.forEach((dot, idx) => dot.addEventListener("click", () => showSlide(idx)));
-
-      sliderShell.addEventListener("mouseenter", () => { paused = true; });
-      sliderShell.addEventListener("mouseleave", () => {
-        paused = false;
-        startTs = performance.now();
+      dots.forEach((dot, idx) => {
+        dot.addEventListener("click", () => showSlide(idx));
+        dot.addEventListener("keydown", (e) => {
+          let nextIdx = -1;
+          if (e.key === "ArrowRight") nextIdx = (idx + 1) % dots.length;
+          else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + dots.length) % dots.length;
+          else if (e.key === "Home") nextIdx = 0;
+          else if (e.key === "End") nextIdx = dots.length - 1;
+          if (nextIdx >= 0) {
+            e.preventDefault();
+            showSlide(nextIdx);
+            dots[nextIdx].focus();
+          }
+        });
       });
 
-      if (!prefersReducedMotion && slides.length > 1) {
-        window.requestAnimationFrame(stepProgress);
+      if (pauseBtn instanceof HTMLButtonElement) {
+        syncPauseButton();
+        pauseBtn.addEventListener("click", () => {
+          userPaused = !userPaused;
+          syncPauseButton();
+          syncSliderLoop();
+        });
       }
+
+      sliderShell.addEventListener("mouseenter", () => { hoverPaused = true; stopSliderLoop(); });
+      sliderShell.addEventListener("mouseleave", () => { hoverPaused = false; syncSliderLoop(); });
+      sliderShell.addEventListener("focusin", () => { focusPaused = true; stopSliderLoop(); });
+      sliderShell.addEventListener("focusout", (e) => {
+        if (!(e.relatedTarget instanceof Node) || !sliderShell.contains(e.relatedTarget)) {
+          focusPaused = false;
+          syncSliderLoop();
+        }
+      });
+      document.addEventListener("visibilitychange", syncSliderLoop);
+
+      // Touch swipe support
+      let swipeStartX = 0;
+      let swipeStartY = 0;
+      let swipeActive = false;
+      sliderShell.addEventListener("pointerdown", (e) => {
+        if (e.pointerType !== "touch" && e.pointerType !== "pen") return;
+        swipeStartX = e.clientX;
+        swipeStartY = e.clientY;
+        swipeActive = true;
+      }, { passive: true });
+      sliderShell.addEventListener("pointerup", (e) => {
+        if (!swipeActive) return;
+        swipeActive = false;
+        const dx = e.clientX - swipeStartX;
+        const dy = e.clientY - swipeStartY;
+        if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy)) {
+          showSlide(dx < 0 ? current + 1 : current - 1);
+        }
+      }, { passive: true });
+      sliderShell.addEventListener("pointercancel", () => { swipeActive = false; }, { passive: true });
+
+      // Preload slide 2 lazily once DOM is ready
+      if (slides.length > 1) loadSlideImage(slides[1]);
+      syncSliderLoop();
     }
   }
 
-  // 6. Smart Hover-Intent for Events Dropdown -> Transparent Tree Flyout
+  // 6. Smart Hover-Intent + Lazy-Loaded Desktop Nav Tree Flyouts
+  const desktopHoverMQ = window.matchMedia("(min-width: 901px) and (hover: hover)");
   const dropdownItems = Array.from(document.querySelectorAll(".nav-dropdown-item"));
+  const flyoutCache = new Map();
   let closeTimer = null;
   let switchTimer = null;
   let activeFlyoutItem = null;
 
+  const setFlyoutExpanded = (item, expanded) => {
+    const subBtn = item.querySelector(".nav-sub-trigger[aria-haspopup='true']");
+    if (subBtn) subBtn.setAttribute("aria-expanded", String(expanded));
+  };
+
+  const injectFlyoutHtml = (flyout, html) => {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    // Strip duplicate ID so flyout never collides with page's #arenaTeamInspector
+    tpl.content.querySelectorAll("[id='arenaTeamInspector']").forEach((node) => {
+      node.removeAttribute("id");
+      node.setAttribute("data-flyout-inspector", "true");
+    });
+    flyout.innerHTML = "";
+    flyout.appendChild(tpl.content);
+  };
+
+  async function ensureFlyoutLoaded(item, division = "") {
+    if (!desktopHoverMQ.matches) return;
+    const flyout = item.querySelector(".nav-tree-flyout[data-lazy-flyout='true']");
+    if (!(flyout instanceof HTMLElement)) return;
+    const slug = flyout.getAttribute("data-event-slug") || item.getAttribute("data-event-slug") || "";
+    if (!slug) return;
+    const cacheKey = division ? `${slug}:${division}` : slug;
+    if (!division && flyout.dataset.loadedKey === cacheKey) return;
+    if (flyoutCache.has(cacheKey)) {
+      injectFlyoutHtml(flyout, flyoutCache.get(cacheKey));
+      flyout.dataset.loadedKey = cacheKey;
+      return;
+    }
+    if (flyout.dataset.loadingKey === cacheKey) return;
+    flyout.dataset.loadingKey = cacheKey;
+    flyout.setAttribute("aria-busy", "true");
+    flyout.innerHTML = '<p class="flyout-loading">Loading bracket…</p>';
+    try {
+      const divQ = division ? `?division=${encodeURIComponent(division)}` : "";
+      const resp = await fetch(`/partials/event/${encodeURIComponent(slug)}${divQ}`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const html = await resp.text();
+      flyoutCache.set(cacheKey, html);
+      injectFlyoutHtml(flyout, html);
+      flyout.dataset.loadedKey = cacheKey;
+    } catch {
+      renderInlineError(flyout, "Could not load bracket preview. Click the event to open it.");
+    } finally {
+      delete flyout.dataset.loadingKey;
+      flyout.setAttribute("aria-busy", "false");
+    }
+  }
+
+  function closeActiveFlyout() {
+    if (activeFlyoutItem) {
+      activeFlyoutItem.classList.remove("is-flyout-active");
+      setFlyoutExpanded(activeFlyoutItem, false);
+      activeFlyoutItem = null;
+    }
+  }
+
   function activateFlyout(item) {
     if (activeFlyoutItem && activeFlyoutItem !== item) {
       activeFlyoutItem.classList.remove("is-flyout-active");
+      setFlyoutExpanded(activeFlyoutItem, false);
     }
     item.classList.add("is-flyout-active");
+    setFlyoutExpanded(item, true);
     activeFlyoutItem = item;
+    ensureFlyoutLoaded(item);
   }
 
   dropdownItems.forEach((item) => {
@@ -452,10 +731,14 @@ document.addEventListener("DOMContentLoaded", () => {
         switchTimer = window.setTimeout(() => activateFlyout(item), 110);
       }
     });
+    item.addEventListener("focusin", () => {
+      if (desktopHoverMQ.matches) activateFlyout(item);
+    });
     item.addEventListener("mouseleave", () => {
       if (switchTimer) { window.clearTimeout(switchTimer); switchTimer = null; }
       closeTimer = window.setTimeout(() => {
         item.classList.remove("is-flyout-active");
+        setFlyoutExpanded(item, false);
         if (activeFlyoutItem === item) activeFlyoutItem = null;
       }, 220);
     });
@@ -468,9 +751,23 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    closeActiveFlyout();
+    if (navList && navList.classList.contains("is-open")) {
+      closeMobileNav();
+      if (navToggle) navToggle.focus();
+    }
+    document.querySelectorAll(".nav-item > .nav-link-trigger[aria-expanded='true']").forEach((el) => {
+      el.setAttribute("aria-expanded", "false");
+    });
+  });
+
   // 7. Same-Page Inline Event Stage, Custom Tab & Docked Tree Team Inspector
   const arenaStage = document.getElementById("arenaStage");
   const arenaStageContent = document.getElementById("arenaStageContent");
+  let eventAbortController = null;
+  const teamAbortControllers = new WeakMap();
 
   async function loadEventInPlace(slug, shouldScroll = true, division = "") {
     if (!arenaStageContent) {
@@ -478,20 +775,28 @@ document.addEventListener("DOMContentLoaded", () => {
       window.location.href = `/events/${encodeURIComponent(slug)}${divQ}`;
       return;
     }
+    if (eventAbortController) eventAbortController.abort();
+    eventAbortController = new AbortController();
+    arenaStageContent.setAttribute("aria-busy", "true");
     try {
       const divQ = division ? `?division=${encodeURIComponent(division)}` : "";
-      const resp = await fetch(`/partials/event/${encodeURIComponent(slug)}${divQ}`);
-      if (!resp.ok) return;
+      const resp = await fetch(`/partials/event/${encodeURIComponent(slug)}${divQ}`, {
+        signal: eventAbortController.signal,
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       arenaStageContent.innerHTML = await resp.text();
       document.querySelectorAll("[data-event-card]").forEach((card) => {
         card.classList.toggle("is-selected", card.getAttribute("data-event-card") === slug);
       });
-      if (navList) navList.classList.remove("is-open");
+      closeMobileNav();
       if (shouldScroll && arenaStage) {
-        arenaStage.scrollIntoView({ behavior: "smooth", block: "start" });
+        arenaStage.scrollIntoView({ behavior: scrollBehavior, block: "start" });
       }
     } catch (err) {
-      console.error("Failed to load event stage:", err);
+      if (err && err.name === "AbortError") return;
+      renderInlineError(arenaStageContent, "Unable to load this event bracket right now. Please try again.");
+    } finally {
+      arenaStageContent.setAttribute("aria-busy", "false");
     }
   }
 
@@ -502,32 +807,69 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     showcase.querySelectorAll("[data-tab-pill]").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.getAttribute("data-tab-pill") === slug);
+      const active = btn.getAttribute("data-tab-pill") === slug;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", String(active));
+      btn.setAttribute("tabindex", active ? "0" : "-1");
     });
     showcase.querySelectorAll("[data-tab-panel]").forEach((panel) => {
-      panel.classList.toggle("is-active", panel.getAttribute("data-tab-panel") === slug);
+      const active = panel.getAttribute("data-tab-panel") === slug;
+      panel.classList.toggle("is-active", active);
+      if (panel instanceof HTMLElement) panel.hidden = !active;
     });
-    if (navList) navList.classList.remove("is-open");
+    closeMobileNav();
     if (shouldScroll) {
-      showcase.scrollIntoView({ behavior: "smooth", block: "start" });
+      showcase.scrollIntoView({ behavior: scrollBehavior, block: "start" });
     }
   }
 
-  async function loadTeamIntoContainer(url, containerEl, scopeRoot, clickedTeamId) {
-    if (!containerEl) return;
+  const customTabShowcase = document.getElementById("tabShowcase");
+  if (customTabShowcase) {
+    const tabPills = Array.from(customTabShowcase.querySelectorAll('[role="tab"][data-tab-pill]'));
+    tabPills.forEach((pill, idx) => {
+      pill.addEventListener("keydown", (e) => {
+        let nextIdx = -1;
+        if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabPills.length;
+        else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabPills.length) % tabPills.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = tabPills.length - 1;
+        if (nextIdx >= 0) {
+          e.preventDefault();
+          const slug = tabPills[nextIdx].getAttribute("data-tab-pill") || "";
+          activateCustomTab(slug, false);
+          if (tabPills[nextIdx] instanceof HTMLElement) tabPills[nextIdx].focus();
+        }
+      });
+    });
+  }
+
+  async function loadTeamIntoContainer(url, containerEl, scopeRoot, clickedTeamId, scrollToInspector = false) {
+    if (!containerEl || typeof url !== "string" || !url.startsWith("/partials/") || url.startsWith("//")) return;
+    const prevCtrl = teamAbortControllers.get(containerEl);
+    if (prevCtrl) prevCtrl.abort();
+    const ctrl = new AbortController();
+    teamAbortControllers.set(containerEl, ctrl);
+    containerEl.setAttribute("aria-busy", "true");
     try {
-      const resp = await fetch(url);
-      if (!resp.ok) return;
+      const resp = await fetch(url, { signal: ctrl.signal });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       containerEl.innerHTML = await resp.text();
       if (scopeRoot && clickedTeamId) {
         scopeRoot.querySelectorAll(".is-active-team").forEach((el) => el.classList.remove("is-active-team"));
-        scopeRoot.querySelectorAll(`[data-team-id="${clickedTeamId}"]`).forEach((btn) => {
+        const safeId = cssEscape(clickedTeamId);
+        scopeRoot.querySelectorAll(`[data-team-id="${safeId}"]`).forEach((btn) => {
           const slot = btn.closest(".bt-team-slot") || btn;
           slot.classList.add("is-active-team");
         });
       }
+      if (scrollToInspector && window.innerWidth < 1140) {
+        containerEl.scrollIntoView({ behavior: scrollBehavior, block: "start" });
+      }
     } catch (err) {
-      console.error("Failed to load team details:", err);
+      if (err && err.name === "AbortError") return;
+      renderInlineError(containerEl, "Could not load team details right now. Please try again.");
+    } finally {
+      containerEl.setAttribute("aria-busy", "false");
     }
   }
 
@@ -538,11 +880,16 @@ document.addEventListener("DOMContentLoaded", () => {
     const eventTrigger = target.closest("[data-load-event]");
     if (eventTrigger) {
       e.preventDefault();
-      loadEventInPlace(
-        eventTrigger.getAttribute("data-load-event"),
-        true,
-        eventTrigger.getAttribute("data-division") || ""
-      );
+      const flyoutParent = eventTrigger.closest(".nav-tree-flyout");
+      const division = eventTrigger.getAttribute("data-division") || "";
+      if (flyoutParent && division) {
+        const dropItem = flyoutParent.closest(".nav-dropdown-item");
+        if (dropItem) {
+          ensureFlyoutLoaded(dropItem, division);
+          return;
+        }
+      }
+      loadEventInPlace(eventTrigger.getAttribute("data-load-event"), true, division);
       return;
     }
 
@@ -558,8 +905,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const fin = document.getElementById("financeStage");
       if (fin) {
         e.preventDefault();
-        if (navList) navList.classList.remove("is-open");
-        fin.scrollIntoView({ behavior: "smooth", block: "start" });
+        closeMobileNav();
+        fin.scrollIntoView({ behavior: scrollBehavior, block: "start" });
       }
       return;
     }
@@ -573,7 +920,8 @@ document.addEventListener("DOMContentLoaded", () => {
         flyoutBtn.getAttribute("data-flyout-team-url"),
         inspector,
         flyoutRoot,
-        flyoutBtn.getAttribute("data-team-id")
+        flyoutBtn.getAttribute("data-team-id"),
+        false
       );
       return;
     }
@@ -588,7 +936,8 @@ document.addEventListener("DOMContentLoaded", () => {
           teamStatsTrigger.getAttribute("data-team-stats-url"),
           flyoutInspector,
           flyoutRoot,
-          teamStatsTrigger.getAttribute("data-team-id")
+          teamStatsTrigger.getAttribute("data-team-id"),
+          false
         );
         return;
       }
@@ -598,7 +947,8 @@ document.addEventListener("DOMContentLoaded", () => {
         teamStatsTrigger.getAttribute("data-team-stats-url"),
         mainInspector,
         mainRoot,
-        teamStatsTrigger.getAttribute("data-team-id")
+        teamStatsTrigger.getAttribute("data-team-id"),
+        true
       );
     }
   });
@@ -733,13 +1083,20 @@ document.addEventListener("DOMContentLoaded", () => {
     const gridId = inputEl.getAttribute("data-filter-input") || "";
     const gridEl = gridId ? document.getElementById(gridId) : null;
     if (!gridEl) return;
+    const emptyMsgEl = gridId === "manageSquadGrid" ? document.getElementById("squadFilterEmpty") : null;
     inputEl.addEventListener("input", () => {
       const term = inputEl.value.trim().toLowerCase();
+      let visibleCount = 0;
       gridEl.querySelectorAll("[data-filter-item]").forEach((item) => {
         if (!(item instanceof HTMLElement)) return;
         const hay = (item.getAttribute("data-search-text") || "").toLowerCase();
-        item.hidden = Boolean(term && !hay.includes(term));
+        const hide = Boolean(term && !hay.includes(term));
+        item.hidden = hide;
+        if (!hide) visibleCount += 1;
       });
+      if (emptyMsgEl instanceof HTMLElement) {
+        emptyMsgEl.hidden = visibleCount > 0;
+      }
     });
   });
 

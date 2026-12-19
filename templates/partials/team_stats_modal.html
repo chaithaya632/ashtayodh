@@ -2,11 +2,11 @@
 <div class="inspector-head">
   <div style="display:flex; align-items:center; gap:10px; min-width:0;">
     {% if team.logo_url %}
-    <img src="{{ team.logo_url }}" alt="{{ team.name }} logo" class="team-logo-md" loading="lazy" />
+    <img src="{{ team.logo_url }}" alt="{{ team.name }} logo" class="team-logo-md" width="44" height="44" decoding="async" loading="lazy" />
     {% endif %}
     <div style="min-width:0;">
       <span class="arena-kicker">{{ event.name }} • {{ division_label(team.division)|upper }} • STATS</span>
-      <h4>{{ team.name }}</h4>
+      <h3>{{ team.name }}</h3>
       <div class="inspector-captain">
         Captain: {{ team.captain or "TBD" }}
         {% if team.vice_captain %}&nbsp;•&nbsp; Vice-Captain: {{ team.vice_captain }}{% endif %}
@@ -36,7 +36,7 @@
 {% if photos %}
 <div class="inspector-photos">
   {% for p in photos %}
-  <img src="{{ p }}" alt="{{ team.name }} photo {{ loop.index }}" loading="lazy" />
+  <img src="{{ p }}" alt="{{ team.name }} photo {{ loop.index }}" width="160" height="106" decoding="async" loading="lazy" />
   {% endfor %}
 </div>
 {% endif %}
@@ -79,7 +79,7 @@
         <td>{{ loop.index }}</td>
         <td>
           <button type="button" class="bt-inline-link" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ row.team.id }}/stats" style="display:inline-flex; align-items:center; gap:5px;">
-            {% if row.team.logo_url %}<img src="{{ row.team.logo_url }}" alt="" class="team-logo-xs" loading="lazy" />{% endif %}
+            {% if row.team.logo_url %}<img src="{{ row.team.logo_url }}" alt="" class="team-logo-xs" width="18" height="18" decoding="async" loading="lazy" />{% endif %}
             <span>{{ row.team.name }}</span>
           </button>
           <div class="inspector-top-sub">
@@ -90,7 +90,7 @@
             {% for mp in row.players %}
             <span class="mini-player-pill" title="{{ mp.full_name }} ({{ mp.roll_no }})">
               {% if mp.photo_url %}
-              <img src="{{ mp.photo_url }}" alt="{{ mp.full_name }}" class="player-avatar-xs" loading="lazy" />
+              <img src="{{ mp.photo_url }}" alt="{{ mp.full_name }}" class="player-avatar-xs" width="22" height="22" decoding="async" loading="lazy" />
               {% else %}
               <span class="player-avatar-xs player-avatar-fallback" aria-hidden="true">{{ mp.full_name[:1]|upper }}</span>
               {% endif %}

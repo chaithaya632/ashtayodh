@@ -1,8 +1,12 @@
+import logging
 import os
+import re
 import httpx
 
 import app.config as cfg
 
+_logger = logging.getLogger(__name__)
+_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 MAX_AI_INPUT_CHARS = 4000
 
 _SYSTEM_PROMPT = (
@@ -56,50 +60,64 @@ async def _call_gemini(
     primary_model: str,
     system_prompt: str = _SYSTEM_PROMPT,
 ) -> str:
-    models_to_try = list(
-        dict.fromkeys(
+    clean_primary = (primary_model or "").strip()
+    if not _MODEL_NAME_RE.fullmatch(clean_primary):
+        _logger.warning("Rejected invalid GEMINI_MODEL value: %r", clean_primary)
+        raise AIProviderError("Configured Gemini model name is invalid.")
+    models_to_try = [
+        m
+        for m in dict.fromkeys(
             [
-                primary_model,
+                clean_primary,
                 "gemini-3.5-flash-lite",
                 "gemini-flash-lite-latest",
                 "gemini-flash-latest",
-                "gemini-3.1-flash-lite",
             ]
         )
-    )
+        if _MODEL_NAME_RE.fullmatch(m)
+    ][:3]
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"parts": [{"text": user_prompt}]}],
     }
     headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
     last_detail = ""
-    async with httpx.AsyncClient(timeout=12) as client:
+    async with httpx.AsyncClient(timeout=8.0) as client:
         for model in models_to_try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             try:
                 resp = await client.post(url, headers=headers, json=payload)
             except httpx.TimeoutException:
                 last_detail = f"Timeout on {model}"
+                _logger.warning("Gemini timeout on model %s", model)
                 continue
             except httpx.HTTPError as exc:
+                _logger.warning("Gemini HTTP error on model %s: %s", model, exc)
                 raise AIProviderError("Could not connect to Gemini AI service right now.") from exc
             if resp.status_code in (404, 429, 503):
                 last_detail = f"Model {model} returned HTTP {resp.status_code}"
+                _logger.warning("Gemini %s", last_detail)
                 continue
             if resp.status_code in (401, 403):
+                _logger.warning("Gemini auth rejected with HTTP %s", resp.status_code)
                 raise AIProviderError("Configured Gemini API key was rejected.")
             if resp.status_code != 200:
-                last_detail = f"HTTP {resp.status_code}"
-                raise AIProviderError(f"Gemini returned an error ({last_detail}).")
-            data = resp.json()
-            candidates = data.get("candidates") or []
+                _logger.warning("Gemini model %s returned HTTP %s: %s", model, resp.status_code, resp.text[:300])
+                raise AIProviderError("Gemini AI service returned an error. Please try again.")
+            try:
+                data = resp.json()
+            except ValueError as exc:
+                _logger.warning("Gemini returned non-JSON body on model %s", model)
+                raise AIProviderError("AI service returned an invalid response.") from exc
+            candidates = data.get("candidates") or [] if isinstance(data, dict) else []
             if candidates:
                 parts = (candidates[0].get("content") or {}).get("parts") or []
                 text_out = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
                 if text_out:
                     return text_out
             raise AIProviderError("AI returned an empty response. Please refine your draft and try again.")
-    raise AIProviderError(f"Gemini AI service is currently busy or unavailable ({last_detail}).")
+    _logger.warning("All Gemini attempts failed: %s", last_detail)
+    raise AIProviderError("Gemini AI service is currently busy or unavailable. Please try again.")
 
 
 async def _call_openai_compat(
@@ -118,14 +136,20 @@ async def _call_openai_compat(
         ],
     }
     try:
-        async with httpx.AsyncClient(timeout=25) as client:
+        async with httpx.AsyncClient(timeout=12.0) as client:
             resp = await client.post(url, headers=headers, json=payload)
     except httpx.HTTPError as exc:
+        _logger.warning("OpenAI-compat HTTP error (%s): %s", model, exc)
         raise AIProviderError("Could not connect to the AI service right now.") from exc
     if resp.status_code != 200:
-        raise AIProviderError(f"AI service returned HTTP {resp.status_code}.")
-    data = resp.json()
-    choices = data.get("choices") or []
+        _logger.warning("OpenAI-compat model %s returned HTTP %s: %s", model, resp.status_code, resp.text[:300])
+        raise AIProviderError("AI service returned an error. Please try again.")
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        _logger.warning("OpenAI-compat model %s returned non-JSON response", model)
+        raise AIProviderError("AI service returned an invalid response.") from exc
+    choices = data.get("choices") or [] if isinstance(data, dict) else []
     text_out = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
     if not text_out:
         raise AIProviderError("AI returned an empty response.")
@@ -155,29 +179,57 @@ async def enhance_tab_content(title: str, content: str, mode: str = "tab") -> st
     gemini_model = cfg.GEMINI_MODEL or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
     groq_key = cfg.GROQ_API_KEY or os.getenv("GROQ_API_KEY", "").strip()
     openai_key = cfg.OPENAI_API_KEY or os.getenv("OPENAI_API_KEY", "").strip()
-    if gemini_key:
-        result = await _call_gemini(user_prompt, gemini_key, gemini_model, system_prompt=system_prompt)
-    elif groq_key:
-        result = await _call_openai_compat(
-            user_prompt,
-            "https://api.groq.com/openai/v1/chat/completions",
-            groq_key,
-            "llama-3.3-70b-versatile",
-            system_prompt=system_prompt,
-        )
-    elif openai_key:
-        result = await _call_openai_compat(
-            user_prompt,
-            "https://api.openai.com/v1/chat/completions",
-            openai_key,
-            "gpt-4o-mini",
-            system_prompt=system_prompt,
-        )
-    else:
+
+    if not (gemini_key or groq_key or openai_key):
         raise AIConfigMissingError(
             "AI Enhance needs a free API key first: add GEMINI_API_KEY (from aistudio.google.com) "
             "in Vercel Project Settings → Environment Variables and redeploy."
         )
+
+    providers: list[tuple[str, object]] = []
+    if gemini_key:
+        providers.append(
+            ("gemini", lambda: _call_gemini(user_prompt, gemini_key, gemini_model, system_prompt=system_prompt))
+        )
+    if groq_key:
+        providers.append(
+            (
+                "groq",
+                lambda: _call_openai_compat(
+                    user_prompt,
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    groq_key,
+                    "llama-3.3-70b-versatile",
+                    system_prompt=system_prompt,
+                ),
+            )
+        )
+    if openai_key:
+        providers.append(
+            (
+                "openai",
+                lambda: _call_openai_compat(
+                    user_prompt,
+                    "https://api.openai.com/v1/chat/completions",
+                    openai_key,
+                    "gpt-4o-mini",
+                    system_prompt=system_prompt,
+                ),
+            )
+        )
+
+    result = ""
+    last_exc: AIProviderError | None = None
+    for name, call_fn in providers:
+        try:
+            result = await call_fn()
+            break
+        except AIProviderError as exc:
+            _logger.warning("AI provider %s failed: %s", name, exc)
+            last_exc = exc
+    else:
+        raise last_exc or AIProviderError("AI service is currently unavailable.")
+
     if is_ticker:
         return " ".join(result.splitlines()).strip()[:280].strip()
     return result

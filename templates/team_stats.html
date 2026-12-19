@@ -5,10 +5,10 @@
 <div class="section-header-bar glass-panel">
   <div style="display:flex; align-items:center; gap:12px;">
     {% if team.logo_url %}
-    <img src="{{ team.logo_url }}" alt="{{ team.name }} logo" class="team-logo-md" />
+    <img src="{{ team.logo_url }}" alt="{{ team.name }} logo" class="team-logo-md" width="44" height="44" decoding="async" />
     {% endif %}
     <div>
-      <h2>{{ team.name }} — Team Details &amp; Statistics</h2>
+      <h1>{{ team.name }} — Team Details &amp; Statistics</h1>
       <p class="section-sub">
         {{ event.name }} ({{ division_label(team.division) }}) • Captain: {{ team.captain or "TBD" }}
         {% if team.vice_captain %}• Vice-Captain: {{ team.vice_captain }}{% endif %}
@@ -27,7 +27,7 @@
 <div class="split-2col">
   <!-- Team Details & Statistics -->
   <div class="glass-panel glass-table-wrap">
-    <h3 class="panel-heading">Team Details &amp; Statistics</h3>
+    <h2 class="panel-heading">Team Details &amp; Statistics</h2>
     <table class="glass-table">
       <tbody>
         <tr>
@@ -85,7 +85,7 @@
       <div class="inspector-section-title">Team Gallery Photos</div>
       <div class="inspector-photos">
         {% for p in team_photos %}
-        <img src="{{ p }}" alt="{{ team.name }} photo {{ loop.index }}" loading="lazy" />
+        <img src="{{ p }}" alt="{{ team.name }} photo {{ loop.index }}" width="160" height="106" decoding="async" loading="lazy" />
         {% endfor %}
       </div>
     </div>
@@ -94,7 +94,7 @@
 
   <!-- Top Team Statistics (With Team Details & Player Small Profiles) -->
   <div class="glass-panel glass-table-wrap">
-    <h3 class="panel-heading">Top Team Statistics ({{ event.name }})</h3>
+    <h2 class="panel-heading">Top Team Statistics ({{ event.name }})</h2>
     <table class="glass-table">
       <thead>
         <tr>
@@ -112,7 +112,7 @@
           <td><strong>{{ loop.index }}</strong></td>
           <td>
             <a href="/events/{{ event.slug }}/teams/{{ row.team.id }}/stats" class="bt-inline-link" style="display:inline-flex; align-items:center; gap:6px;">
-              {% if row.team.logo_url %}<img src="{{ row.team.logo_url }}" alt="" class="team-logo-xs" loading="lazy" />{% endif %}
+              {% if row.team.logo_url %}<img src="{{ row.team.logo_url }}" alt="" class="team-logo-xs" width="18" height="18" decoding="async" loading="lazy" />{% endif %}
               <span>{{ row.team.name }}</span>
             </a>
             <div class="inspector-top-sub">
@@ -124,7 +124,7 @@
               {% for mp in row.players %}
               <span class="mini-player-pill" title="{{ mp.full_name }} • {{ mp.roll_no }} • {{ mp.player_spec }}">
                 {% if mp.photo_url %}
-                <img src="{{ mp.photo_url }}" alt="{{ mp.full_name }}" class="player-avatar-xs" loading="lazy" />
+                <img src="{{ mp.photo_url }}" alt="{{ mp.full_name }}" class="player-avatar-xs" width="22" height="22" decoding="async" loading="lazy" />
                 {% else %}
                 <span class="player-avatar-xs player-avatar-fallback" aria-hidden="true">{{ mp.full_name[:1]|upper }}</span>
                 {% endif %}
@@ -146,7 +146,7 @@
 </div>
 
 <div class="glass-panel" style="padding: 24px; margin-top: 22px;">
-  <h3 class="panel-heading">Every Player &amp; Small Profile Photo ({{ team.players|length }})</h3>
+  <h2 class="panel-heading">Every Player &amp; Small Profile Photo ({{ team.players|length }})</h2>
   {% include "partials/squad_roster_grid.html" %}
 </div>
 {% endblock %}

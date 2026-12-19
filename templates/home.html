@@ -5,16 +5,31 @@
 {% set romans = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"] %}
 
 <!-- 1. Museum Exhibition Auto-Sliding Hero Showcase (Borderless) -->
-<section id="heroSlider" class="slider-shell" aria-label="Festival Highlights Slider">
+<section id="heroSlider" class="slider-shell" aria-label="Festival Highlights Slider" aria-roledescription="carousel">
   <div class="slider-track">
     {% for slide in slides %}
-    <div class="hero-slide {% if loop.first %}is-active{% endif %}">
+    {% set _slide_src = slide.image_path ~ ('?v=2' if ('?' not in slide.image_path and slide.image_path.startswith('/static/images/slide-')) else '') %}
+    <div id="heroSlide-{{ loop.index }}" class="hero-slide {% if loop.first %}is-active{% endif %}" role="group" aria-roledescription="slide" aria-label="Slide {{ loop.index }} of {{ slides|length }}">
+      {% if loop.first %}
       <img
-        src="{{ slide.image_path }}"
+        src="{{ _slide_src }}"
         alt="{{ slide.title or 'ASHTAYODH Highlight' }}"
+        width="1400"
+        height="580"
         decoding="async"
-        {% if loop.first %}fetchpriority="high"{% else %}loading="lazy"{% endif %}
+        fetchpriority="high"
       />
+      {% else %}
+      <img
+        src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+        data-src="{{ _slide_src }}"
+        alt="{{ slide.title or 'ASHTAYODH Highlight' }}"
+        width="1344"
+        height="756"
+        decoding="async"
+        loading="lazy"
+      />
+      {% endif %}
       {% if (slide.caption or '')|trim %}
       <div class="hero-slide-overlay">
         <div class="hero-slide-copy">
@@ -29,11 +44,23 @@
   </div>
 
   {% if slides|length > 1 %}
-  <button type="button" class="slider-arrow prev" aria-label="Previous slide">❮</button>
-  <button type="button" class="slider-arrow next" aria-label="Next slide">❯</button>
+  <button type="button" class="slider-arrow prev" aria-label="Previous slide"><span aria-hidden="true">❮</span></button>
+  <button type="button" class="slider-arrow next" aria-label="Next slide"><span aria-hidden="true">❯</span></button>
+  <button type="button" class="slider-pause-btn" aria-pressed="false" aria-label="Pause slideshow">
+    <span aria-hidden="true" data-pause-icon>❚❚</span>
+    <span data-pause-label>Pause</span>
+  </button>
   <div class="slider-dots" role="tablist" aria-label="Slide selector">
     {% for slide in slides %}
-    <button type="button" class="slider-dot {% if loop.first %}is-active{% endif %}" aria-label="Slide {{ loop.index }}"></button>
+    <button
+      type="button"
+      role="tab"
+      class="slider-dot {% if loop.first %}is-active{% endif %}"
+      aria-label="Slide {{ loop.index }}"
+      aria-selected="{{ 'true' if loop.first else 'false' }}"
+      aria-controls="heroSlide-{{ loop.index }}"
+      tabindex="{{ '0' if loop.first else '-1' }}"
+    ></button>
     {% endfor %}
   </div>
   <div class="slider-progress-bar" aria-hidden="true"></div>
@@ -64,7 +91,7 @@
 <section aria-label="Eight ASHTAYODH Events" class="reveal-on-scroll">
   <div class="section-header-bar glass-panel">
     <div>
-      <h2>The Eight Arenas of {{ festival_title }}</h2>
+      <h1>The Eight Arenas of {{ festival_title }}</h1>
       <p class="section-sub">Select an arena vitrine (or hover Events in the menu) to open its live transparent Knockout Tree Graph below.</p>
     </div>
     {% if admin %}
@@ -90,7 +117,7 @@
         <p class="event-card-desc">{{ ev.description }}</p>
       </div>
       <div class="event-card-footer">
-        {% set b = event_brackets.get(ev.slug) %}
+        {% set b = event_brackets.get(ev.slug) if (event_brackets is defined and event_brackets) else none %}
         <span>{% if b %}{{ b.allowed_divisions|length }} Bracket{{ '' if b.allowed_divisions|length == 1 else 's' }}{% else %}Boys / Girls{% endif %}</span>
         <span>Open Tree Graph ↓</span>
       </div>
@@ -195,11 +222,15 @@
     </div>
 
     {% if custom_tabs %}
-    <div class="inline-tab-pills" role="tablist">
+    <div class="inline-tab-pills" role="tablist" aria-label="Festival proclamations and tabs">
       {% for t in custom_tabs %}
       <button
         type="button"
+        id="tab-pill-{{ t.slug }}"
         role="tab"
+        aria-selected="{{ 'true' if loop.first else 'false' }}"
+        aria-controls="tab-panel-{{ t.slug }}"
+        tabindex="{{ '0' if loop.first else '-1' }}"
         data-tab-pill="{{ t.slug }}"
         data-select-tab="{{ t.slug }}"
         class="inline-tab-pill {% if loop.first %}is-active{% endif %}"
@@ -210,8 +241,15 @@
     </div>
 
     {% for t in custom_tabs %}
-    <div data-tab-panel="{{ t.slug }}" class="inline-tab-body {% if loop.first %}is-active{% endif %}">
-      <h4>{{ t.title }}</h4>{{ t.content or "No content added yet." }}
+    <div
+      id="tab-panel-{{ t.slug }}"
+      role="tabpanel"
+      aria-labelledby="tab-pill-{{ t.slug }}"
+      data-tab-panel="{{ t.slug }}"
+      class="inline-tab-body {% if loop.first %}is-active{% endif %}"
+      {% if not loop.first %}hidden{% endif %}
+    >
+      <h3>{{ t.title }}</h3>{{ t.content or "No content added yet." }}
     </div>
     {% endfor %}
     {% else %}
