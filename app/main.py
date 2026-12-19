@@ -318,7 +318,7 @@ async def security_headers_middleware(request: Request, call_next):
     return response
 
 
-@app.get("/robots.txt", response_class=PlainTextResponse)
+@app.api_route("/robots.txt", methods=["GET", "HEAD"], response_class=PlainTextResponse)
 def robots_txt():
     body = (
         "User-agent: *\n"
@@ -332,7 +332,7 @@ def robots_txt():
     return PlainTextResponse(content=body)
 
 
-@app.get("/sitemap.xml")
+@app.api_route("/sitemap.xml", methods=["GET", "HEAD"])
 def sitemap_xml(db: Session = Depends(get_db)):
     paths = ["/", "/events", "/developers", "/player/register"]
     if is_finance_public(db):
@@ -346,27 +346,27 @@ def sitemap_xml(db: Session = Depends(get_db)):
     ).all():
         paths.append(f"/tabs/{tab_slug}")
 
-    urls_xml = "".join(
-        f"<url><loc>{xml_escape(CANONICAL_BASE_URL + p)}</loc></url>" for p in paths
+    urls_xml = "\n".join(
+        f"  <url><loc>{xml_escape(CANONICAL_BASE_URL + p)}</loc></url>" for p in paths
     )
     xml_body = (
-        '<?xml version="1.0" encoding="UTF-8"?>'
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-        f"{urls_xml}"
-        "</urlset>"
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{urls_xml}\n"
+        "</urlset>\n"
     )
-    return Response(content=xml_body, media_type="application/xml")
+    return Response(content=xml_body, media_type="application/xml; charset=utf-8")
 
 
-@app.get("/googlea067bdf10602f4ff.html", include_in_schema=False)
+@app.api_route("/googlea067bdf10602f4ff.html", methods=["GET", "HEAD"], include_in_schema=False)
 def google_site_verification_file():
     return PlainTextResponse(
         content="google-site-verification: googlea067bdf10602f4ff.html",
-        media_type="text/html",
+        media_type="text/html; charset=utf-8",
     )
 
 
-@app.get("/favicon.ico", include_in_schema=False)
+@app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
 def favicon_ico():
     icon_path = STATIC_DIR / "images" / "favicon.ico"
     if not icon_path.is_file():
