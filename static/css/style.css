@@ -246,7 +246,6 @@ h1, h2, h3, h4 {
     scroll-behavior: auto !important;
   }
   .reveal-on-scroll { opacity: 1; transform: none; transition: none; }
-  .hero-slide.is-active img { animation: none !important; }
   .epic-ticker-track { animation: none !important; }
   #cursorFxCanvas { display: none !important; }
 }
@@ -695,12 +694,7 @@ h1, h2, h3, h4 {
 .hero-slide { position: absolute; inset: 0; opacity: 0; transition: opacity 0.85s var(--ease-museum); pointer-events: none; }
 .hero-slide.is-active { opacity: 1; pointer-events: auto; }
 
-@keyframes kenBurns {
-  0% { transform: scale(1); }
-  100% { transform: scale(1.06); }
-}
 .hero-slide img { width: 100%; height: 100%; object-fit: cover; object-position: center center; display: block; }
-.hero-slide.is-active img { animation: kenBurns 7s ease-out forwards; }
 
 .hero-slide-overlay {
   position: absolute;
