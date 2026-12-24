@@ -56,26 +56,33 @@
 
 ```text
 .
-├── app/
-│   ├── ai_enhance.py      # Gemini / Groq / OpenAI notice grammar & structure enhancer
-│   ├── config.py          # Environment parsing, DB URL normalization, storage selection
-│   ├── database.py        # SQLAlchemy engine, pool config, and FastAPI DB dependency
-│   ├── main.py            # FastAPI routes, SSR views, JSON APIs, admin/player mutations
-│   ├── models.py          # ORM schema (events, teams, matches, stats, tabs, slides, expenses, players)
-│   ├── pdf.py             # ReportLab PDF generator for team & standings reports
-│   ├── security.py        # Argon2 password hashing, signed cookies, CSRF & rate limiting
-│   ├── services.py        # Bracket advancement, official fixtures sync, seeding & Postgres RLS
-│   └── storage.py         # Image validation/WebP conversion + Supabase/R2/local persistence
-├── templates/             # Jinja2 HTML views and reusable partials/
-├── static/                # Stylesheets (css/), client scripts (js/), images/, video/
+├── backend/                   # Python FastAPI backend (APIs, DB, auth, storage, PDF, AI)
+│   ├── __init__.py
+│   ├── ai_enhance.py          # Gemini / Groq / OpenAI notice grammar & structure enhancer
+│   ├── config.py              # Environment parsing, frontend path mapping, DB URL & storage selection
+│   ├── database.py            # SQLAlchemy engine, pool config, and FastAPI DB dependency
+│   ├── main.py                # FastAPI routes, SSR views, JSON APIs, error handlers & mutations
+│   ├── models.py              # ORM schema (events, teams, matches, stats, tabs, slides, expenses, players)
+│   ├── pdf.py                 # ReportLab PDF generator for team & standings reports
+│   ├── security.py            # Argon2 password hashing, signed cookies, CSRF & rate limiting
+│   ├── services.py            # Bracket advancement, official fixtures sync, seeding & Postgres RLS
+│   └── storage.py             # Image validation/WebP conversion + Supabase/R2/local persistence
+├── frontend/                  # Browser UI templates and static assets
+│   ├── templates/             # Jinja2 HTML views (including 404.html, error.html) and partials/
+│   └── static/                # Stylesheets (css/), client scripts (js/), images/, video/
 ├── tests/
-│   └── test_app.py        # Automated end-to-end integration & security test suite
-├── .env.example           # Environment variable template
-├── pytest.ini             # Pytest test discovery settings
-├── requirements.txt       # Python dependencies
-├── vercel.json            # Vercel deployment configuration (regions: ["bom1"])
-├── render.yaml            # Optional Render Blueprint manifest
-└── Dockerfile             # Optional containerized deployment build
+│   └── test_app.py            # Automated end-to-end integration & security test suite
+├── .env.example               # Environment variable template
+├── .gitignore                 # Git ignore rules
+├── .dockerignore              # Docker build ignore rules
+├── .vercelignore              # Vercel deploy ignore rules
+├── pyproject.toml             # Vercel FastAPI entrypoint (backend.main:app)
+├── pytest.ini                 # Pytest test discovery settings
+├── requirements.txt           # Runtime Python dependencies
+├── requirements-dev.txt       # Development & test dependencies
+├── vercel.json                # Vercel deployment configuration (regions: ["bom1"])
+├── render.yaml                # Optional Render Blueprint manifest
+└── Dockerfile                 # Optional containerized deployment build
 ```
 
 ---
@@ -105,7 +112,7 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 
 # 5. Start the development server
-uvicorn app.main:app --reload --port 8000
+uvicorn backend.main:app --reload --port 8000
 ```
 
 > **macOS / Linux:** replace step 2 & 4 with `source .venv/bin/activate` and `cp .env.example .env`.
@@ -126,7 +133,7 @@ Configure these in `.env` locally or in Vercel Project Settings (**Production / 
 |:---------|:--------:|:----------------|
 | `SECRET_KEY` | Prod | Signs admin & player session cookies (`APP_ENV=production` requires this outside Vercel) |
 | `APP_ENV` | No | `development` (`production` enforces HTTPS cookies & strict config) |
-| `ADMIN_USERNAME` | Prod | Admin sign-in username (dev fallback defined in `app/config.py`) |
+| `ADMIN_USERNAME` | Prod | Admin sign-in username (dev fallback defined in `backend/config.py`) |
 | `ADMIN_PASSWORD` | Prod | Initial seeded admin password — set a strong password before first deploy |
 | `DATABASE_URL` | Prod | SQLAlchemy URL (`postgresql+psycopg://...`, `POSTGRES_URL`, or local `sqlite:///...`) |
 | `SUPABASE_URL` | Opt | Supabase project URL for permanent uploaded image storage |

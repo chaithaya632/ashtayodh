@@ -22,8 +22,8 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.ai_enhance import AIConfigMissingError, AIProviderError, enhance_tab_content
-from app.config import (
+from backend.ai_enhance import AIConfigMissingError, AIProviderError, enhance_tab_content
+from backend.config import (
     CANONICAL_BASE_URL,
     DISABLE_DOCS,
     GOOGLE_SITE_VERIFICATION,
@@ -37,8 +37,8 @@ from app.config import (
     USE_R2_STORAGE,
     USE_SUPABASE_STORAGE,
 )
-from app.database import Base, SessionLocal, engine, get_db
-from app.models import (
+from backend.database import Base, SessionLocal, engine, get_db
+from backend.models import (
     AdminUser,
     Event,
     Expense,
@@ -51,8 +51,8 @@ from app.models import (
     Team,
     TeamStat,
 )
-from app.pdf import build_team_stats_pdf
-from app.security import (
+from backend.pdf import build_team_stats_pdf
+from backend.security import (
     MAX_PASSWORD_CHARS,
     PLAYER_COOKIE_NAME,
     SESSION_COOKIE_NAME,
@@ -81,7 +81,7 @@ from app.security import (
     verify_dummy_password,
     verify_password,
 )
-from app.services import (
+from backend.services import (
     APP_PUBLIC_TABLES,
     BRACKET_SLOTS,
     CIRCULAR_CATALOG_VERSION,
@@ -118,7 +118,7 @@ from app.services import (
     sync_circular_catalog,
     sync_team_leadership,
 )
-from app.storage import delete_stored_image, save_uploaded_image
+from backend.storage import delete_stored_image, save_uploaded_image
 
 
 _logger = logging.getLogger(__name__)

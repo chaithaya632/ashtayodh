@@ -3,7 +3,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
-from app.config import DATABASE_URL, IS_VERCEL
+from backend.config import DATABASE_URL, IS_VERCEL
 
 is_sqlite = DATABASE_URL.startswith("sqlite")
 engine_kwargs: dict = {}

@@ -9,8 +9,8 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from app.models import Event, Team
-from app.services import division_label, sort_team_players
+from backend.models import Event, Team
+from backend.services import division_label, sort_team_players
 
 
 def build_team_stats_pdf(

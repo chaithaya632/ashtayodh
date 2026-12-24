@@ -11,7 +11,7 @@ from fastapi import HTTPException, UploadFile, status
 import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from app.config import (
+from backend.config import (
     ALLOWED_IMAGE_EXTENSIONS,
     IS_VERCEL,
     MAX_CLIENT_UPLOAD_MB_LABEL,

@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session, selectinload
 
 _logger = logging.getLogger(__name__)
 
-from app.config import ADMIN_PASSWORD, ADMIN_USERNAME
-from app.models import (
+from backend.config import ADMIN_PASSWORD, ADMIN_USERNAME
+from backend.models import (
     AdminUser,
     Event,
     Expense,
@@ -22,7 +22,7 @@ from app.models import (
     Team,
     TeamStat,
 )
-from app.security import generate_random_player_password, hash_password, normalize_phone
+from backend.security import generate_random_player_password, hash_password, normalize_phone
 
 BRACKET_SLOTS = [
     ("round1", "R1_1"),

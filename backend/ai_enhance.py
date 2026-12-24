@@ -3,7 +3,7 @@ import os
 import re
 import httpx
 
-import app.config as cfg
+import backend.config as cfg
 
 _logger = logging.getLogger(__name__)
 _MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")

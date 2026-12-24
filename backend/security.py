@@ -11,9 +11,9 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy.orm import Session
 
-from app.config import IS_VERCEL, SECRET_KEY, TRUST_PROXY_HEADERS
-from app.database import get_db
-from app.models import AdminUser, PlayerAccount
+from backend.config import IS_VERCEL, SECRET_KEY, TRUST_PROXY_HEADERS
+from backend.database import get_db
+from backend.models import AdminUser, PlayerAccount
 
 SESSION_COOKIE_NAME = "ashtayodh_session"
 PLAYER_COOKIE_NAME = "ashtayodh_player_session"

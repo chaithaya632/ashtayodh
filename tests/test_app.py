@@ -10,20 +10,20 @@ from fastapi.testclient import TestClient
 _TEST_TMP = Path(tempfile.mkdtemp(prefix="ashtayodh_test_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(_TEST_TMP / 'test.db').as_posix()}"
 
-import app.storage as storage_mod
+import backend.storage as storage_mod
 storage_mod.UPLOAD_DIR = _TEST_TMP / "uploads"
 storage_mod.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-from app.config import ADMIN_PASSWORD, ADMIN_USERNAME
-from app.database import Base, SessionLocal, engine
-from app.main import app
-from app.security import (
+from backend.config import ADMIN_PASSWORD, ADMIN_USERNAME
+from backend.database import Base, SessionLocal, engine
+from backend.main import app
+from backend.security import (
     account_login_rate_limiter,
     ai_rate_limiter,
     login_rate_limiter,
     pdf_rate_limiter,
 )
-from app.services import seed_initial_data
+from backend.services import seed_initial_data
 
 
 @pytest.fixture(autouse=True)
@@ -630,8 +630,8 @@ def test_player_registration_team_wizard_roles_and_login(client: TestClient):
 
 
 def test_circular_catalog_upgrade_from_legacy_seed(client: TestClient):
-    from app.models import AdminUser, Event, Expense, SiteSetting, Slide, Team
-    from app.services import CIRCULAR_CATALOG_VERSION, sync_circular_catalog
+    from backend.models import AdminUser, Event, Expense, SiteSetting, Slide, Team
+    from backend.services import CIRCULAR_CATALOG_VERSION, sync_circular_catalog
 
     # Simulate legacy production DB state prior to circular & delivery cleanup update
     with SessionLocal() as db:
@@ -713,7 +713,7 @@ def test_circular_catalog_upgrade_from_legacy_seed(client: TestClient):
 
 def test_admin_tab_ai_enhance_endpoint_and_ui(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     import httpx
-    import app.config as cfg
+    import backend.config as cfg
 
     # 1. Unauthenticated request blocked with 401 JSON
     unauth = client.post(
@@ -938,8 +938,8 @@ def test_stats_show_team_details_and_every_player_small_profile(client: TestClie
 
 
 def test_official_16_schedule_pdf_brackets_and_sub_divisions(client: TestClient):
-    from app.models import Match, SiteSetting, Team
-    from app.services import CIRCULAR_CATALOG_VERSION, OFFICIAL_BRACKETS, sync_circular_catalog
+    from backend.models import Match, SiteSetting, Team
+    from backend.services import CIRCULAR_CATALOG_VERSION, OFFICIAL_BRACKETS, sync_circular_catalog
 
     # 1. Verify all 16 official PDF brackets & exact Round 1 pairings (plus Girls Badminton Singles #8 = 2K24 AHS)
     for (slug, div), expected_pairs in OFFICIAL_BRACKETS.items():
@@ -1146,7 +1146,7 @@ def test_simplified_admin_manage_squad_search_and_plain_stats(client: TestClient
     assert "23MLT299" not in drawer.text
 
     # Grab all registration IDs from DB for squad POST & security check
-    from app.models import PlayerRegistration
+    from backend.models import PlayerRegistration
 
     with SessionLocal() as db:
         p1 = db.query(PlayerRegistration).filter_by(roll_no="23AHS101").one().id
@@ -1263,9 +1263,9 @@ def _register_player(
 
 
 def test_phone_number_player_passwords_normalization_reset_and_sync(client: TestClient):
-    from app.models import PlayerAccount, PlayerRegistration, SiteSetting
-    from app.security import hash_password
-    from app.services import CIRCULAR_CATALOG_VERSION, sync_circular_catalog, sync_player_phone_passwords
+    from backend.models import PlayerAccount, PlayerRegistration, SiteSetting
+    from backend.security import hash_password
+    from backend.services import CIRCULAR_CATALOG_VERSION, sync_circular_catalog, sync_player_phone_passwords
 
     # 1. Phone numbers with fewer than 10 valid digits are rejected with 400
     for bad_phone in ("", "123456789", "abc-12345", "098765432"):
@@ -1480,7 +1480,7 @@ def test_phone_number_player_passwords_normalization_reset_and_sync(client: Test
 
 def test_department_options_validation_and_all_allowed_values(client: TestClient):
     import html
-    from app.services import DEPARTMENT_OPTIONS
+    from backend.services import DEPARTMENT_OPTIONS
 
     expected_departments = [
         "B.Sc. (MLT)",
@@ -1539,7 +1539,7 @@ def test_scrolling_marquee_crud_xss_escaping_and_ai_enhance_ticker(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):
     import httpx
-    import app.config as cfg
+    import backend.config as cfg
 
     # 1. Homepage renders default scrolling marquee
     home_default = client.get("/")
@@ -1695,7 +1695,7 @@ def test_scrolling_marquee_crud_xss_escaping_and_ai_enhance_ticker(
 
 
 def test_team_create_squad_drawer_redirect_and_players_cvc_filter_preservation(client: TestClient):
-    from app.models import PlayerRegistration
+    from backend.models import PlayerRegistration
 
     for idx, (roll, name, spec) in enumerate(
         [
@@ -1988,8 +1988,8 @@ def test_admin_finance_total_budget_modification_and_consistency(client: TestCli
 
 
 def test_multi_event_account_takeover_and_phone_validation(client: TestClient):
-    from app.models import PlayerAccount, PlayerRegistration
-    from app.security import verify_password
+    from backend.models import PlayerAccount, PlayerRegistration
+    from backend.security import verify_password
 
     # 1. Weak/dummy phones rejected with 400 and no account created
     for bad_phone in (
@@ -2182,8 +2182,8 @@ def test_multi_event_account_takeover_and_phone_validation(client: TestClient):
 
 
 def test_password_limits_corrupt_hashes_and_session_invalidation(client: TestClient):
-    from app.models import PlayerAccount, PlayerRegistration
-    from app.security import hash_password, verify_password
+    from backend.models import PlayerAccount, PlayerRegistration
+    from backend.security import hash_password, verify_password
 
     # 1. Unit checks: >128 char cap & empty/corrupt hashes never raise
     valid_hash = hash_password("GoodPass123")
@@ -2359,7 +2359,7 @@ def test_rate_limiter_spoofed_ip_and_account_throttling(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):
     from starlette.requests import Request
-    from app.security import get_client_ip
+    from backend.security import get_client_ip
 
     # 1. get_client_ip ignores spoofed X-Forwarded-For and ignores x-vercel-forwarded-for unless IS_VERCEL=True
     def _make_request(headers: list[tuple[bytes, bytes]], client_host: str | None) -> Request:
@@ -2383,9 +2383,9 @@ def test_rate_limiter_spoofed_ip_and_account_throttling(
         ],
         "198.51.100.42",
     )
-    monkeypatch.setattr("app.security.IS_VERCEL", False)
+    monkeypatch.setattr("backend.security.IS_VERCEL", False)
     assert get_client_ip(req_vercel) == "198.51.100.42"
-    monkeypatch.setattr("app.security.IS_VERCEL", True)
+    monkeypatch.setattr("backend.security.IS_VERCEL", True)
     assert get_client_ip(req_vercel) == "203.0.113.7"
     assert get_client_ip(_make_request([], None)) == "unknown"
 
@@ -2459,7 +2459,7 @@ def test_rate_limiter_spoofed_ip_and_account_throttling(
 
 
 def test_sync_team_leadership_captain_clear_and_manual_fallback_preservation(client: TestClient):
-    from app.models import PlayerRegistration, Team
+    from backend.models import PlayerRegistration, Team
 
     for idx, (roll, name) in enumerate(
         [
@@ -2615,7 +2615,7 @@ def test_sync_team_leadership_captain_clear_and_manual_fallback_preservation(cli
 def test_admin_hardening_finance_teams_players_and_ai_mode(client: TestClient):
     import json
     from urllib.parse import unquote_plus
-    from app.models import PlayerAccount, PlayerRegistration, Team
+    from backend.models import PlayerAccount, PlayerRegistration, Team
 
     csrf = _login_and_get_csrf(client)
 
@@ -2838,8 +2838,8 @@ def test_admin_hardening_finance_teams_players_and_ai_mode(client: TestClient):
 
 
 def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client: TestClient):
-    from app.models import PlayerAccount, PlayerRegistration
-    from app.services import MAX_EVENTS_PER_PLAYER
+    from backend.models import PlayerAccount, PlayerRegistration
+    from backend.services import MAX_EVENTS_PER_PLAYER
 
     assert MAX_EVENTS_PER_PLAYER == 8
 
