@@ -2,7 +2,7 @@
 {% block title %}Player Event Registration — {{ festival_title }}{% endblock %}
 
 {% block content %}
-{% set max_events = max_events_per_player if max_events_per_player is defined else 3 %}
+{% set max_events = max_events_per_player if max_events_per_player is defined else 8 %}
 {% set reg_count = existing_reg_count if existing_reg_count is defined else 0 %}
 {% set slots_left = remaining_slots if remaining_slots is defined else (max_events - reg_count) %}
 {% set reg_slugs = existing_reg_slugs if existing_reg_slugs is defined else [] %}

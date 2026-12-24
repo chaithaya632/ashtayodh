@@ -277,7 +277,7 @@ DEPARTMENT_OPTIONS = [
     "Diploma Allied & Healthcare",
 ]
 
-MAX_EVENTS_PER_PLAYER = 3
+MAX_EVENTS_PER_PLAYER = 8
 
 EVENT_PLAYER_SPECS: dict[str, dict] = {
     "cricket": {

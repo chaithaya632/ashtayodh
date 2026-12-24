@@ -1253,10 +1253,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const hintEl = document.getElementById("multiEventHint");
     const continueBtn = document.getElementById("multiEventContinueBtn");
 
-    const parsedMaxNew = Number.parseInt(multiSelectForm.getAttribute("data-max-new") || "3", 10);
-    const parsedMaxTotal = Number.parseInt(multiSelectForm.getAttribute("data-max-total") || "3", 10);
-    const maxNew = Number.isNaN(parsedMaxNew) ? 3 : Math.max(0, parsedMaxNew);
-    const maxTotal = Number.isNaN(parsedMaxTotal) ? 3 : Math.max(1, parsedMaxTotal);
+    const parsedMaxNew = Number.parseInt(multiSelectForm.getAttribute("data-max-new") || "8", 10);
+    const parsedMaxTotal = Number.parseInt(multiSelectForm.getAttribute("data-max-total") || "8", 10);
+    const maxNew = Number.isNaN(parsedMaxNew) ? 8 : Math.max(0, parsedMaxNew);
+    const maxTotal = Number.isNaN(parsedMaxTotal) ? 8 : Math.max(1, parsedMaxTotal);
     const lockedGender = (multiSelectForm.getAttribute("data-locked-gender") || "").trim().toLowerCase();
     const genderHidden = multiSelectForm.querySelector('input[type="hidden"][name="gender"]');
     const activeFilterGender = genderHidden instanceof HTMLInputElement ? genderHidden.value.trim().toLowerCase() : "";

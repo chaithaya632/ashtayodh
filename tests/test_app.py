@@ -2841,7 +2841,7 @@ def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client:
     from app.models import PlayerAccount, PlayerRegistration
     from app.services import MAX_EVENTS_PER_PLAYER
 
-    assert MAX_EVENTS_PER_PLAYER == 3
+    assert MAX_EVENTS_PER_PLAYER == 8
 
     # 1. Step 1 shows multi-event checkboxes and guards invalid/over-limit query combinations
     step1 = client.get("/player/register")
@@ -2857,11 +2857,12 @@ def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client:
     assert mixed_gender_multi.status_code == 200
     assert "Boys-only and Girls-only" in mixed_gender_multi.text
 
-    over4_multi = client.get(
+    four_multi = client.get(
         "/player/register/multi?events=cricket&events=kabaddi&events=volleyball&events=badminton"
     )
-    assert over4_multi.status_code == 200
-    assert "Maximum 3 events allowed per student." in over4_multi.text
+    assert four_multi.status_code == 200
+    assert "Maximum 3 events" not in four_multi.text
+    assert 'name="spec_badminton"' in four_multi.text
 
     # 2. Student registers for 2 events (Cricket + Kabaddi) together in a single POST with ONE photo
     multi_form = client.get("/player/register/multi?gender=boys&events=cricket&events=kabaddi")
@@ -2908,8 +2909,8 @@ def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client:
     )
     assert ok_multi.status_code == 201
     assert "2 Events — You Are REGISTERED!" in ok_multi.text
-    assert "All Registered Events Linked to Your Single Login (2 / 3)" in ok_multi.text
-    assert "Register Another Event (2/3)" in ok_multi.text
+    assert "All Registered Events Linked to Your Single Login (2 / 8)" in ok_multi.text
+    assert "Register Another Event (2/8)" in ok_multi.text
 
     with SessionLocal() as db:
         acc = db.query(PlayerAccount).filter_by(roll_no="23MLT801").one()
@@ -2953,9 +2954,9 @@ def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client:
         dash = p_client.get("/player/dashboard")
         assert dash.status_code == 200
         assert "Unified Player Account" in dash.text
-        assert "All 2 of 3 allowed events appear here under one Roll Number" in dash.text
+        assert "All 2 of 8 allowed events appear here under one Roll Number" in dash.text
         assert "My Event Registrations &amp; Squads (2)" in dash.text
-        assert "+ Register Another Event (2/3)" in dash.text
+        assert "+ Register Another Event (2/8)" in dash.text
         assert "Cricket (Boys)" in dash.text
         assert "Kabaddi (Boys)" in dash.text
         assert "All-Rounder" in dash.text
@@ -2967,7 +2968,7 @@ def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client:
         reg_step1_authed = p_client.get("/player/register")
         assert reg_step1_authed.status_code == 200
         assert "Signed in as <strong>Kiran Chowdary</strong>" in reg_step1_authed.text
-        assert "<strong>2 / 3</strong> Events Registered" in reg_step1_authed.text
+        assert "<strong>2 / 8</strong> Events Registered" in reg_step1_authed.text
         assert len(re.findall(r"Already Registered\s*<span[^>]*>✓</span>", reg_step1_authed.text)) == 2
 
         # Logged-in Step 2 for 3rd event pre-fills profile + reuses saved photo without re-uploading!
@@ -2993,19 +2994,19 @@ def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client:
             },
         )
         assert ok_3rd.status_code == 201
-        assert "All Registered Events Linked to Your Single Login (3 / 3)" in ok_3rd.text
+        assert "All Registered Events Linked to Your Single Login (3 / 8)" in ok_3rd.text
         assert "Open My Dashboard (All 3 Events)" in ok_3rd.text
 
-        # Unified dashboard now shows all 3 events + Max 3/3 badge
+        # Unified dashboard now shows all 3 events + option to add more (up to 8)
         dash3 = p_client.get("/player/dashboard")
         assert dash3.status_code == 200
         assert "My Event Registrations &amp; Squads (3)" in dash3.text
-        assert "Max 3/3 Events Registered" in dash3.text
+        assert "+ Register Another Event (3/8)" in dash3.text
         assert "Athletics (Boys)" in dash3.text
         assert "100m Run" in dash3.text
 
-        # 5. Attempting a 4th event while logged in returns 400 max limit
-        blocked_4th = p_client.post(
+        # 5. Registering a 4th event while logged in NOW succeeds cleanly (no 3-event cap)!
+        ok_4th = p_client.post(
             "/player/register/chess",
             data={
                 "csrf_token": p_csrf,
@@ -3018,31 +3019,31 @@ def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client:
                 "player_spec": "Rapid & Blitz Specialist",
             },
         )
-        assert blocked_4th.status_code == 400
-        assert "Maximum 3 events allowed per student." in blocked_4th.text
+        assert ok_4th.status_code == 201
+        assert "All Registered Events Linked to Your Single Login (4 / 8)" in ok_4th.text
 
-    # Unauthenticated 4th-event attempt with matching phone also blocked at 400
-    blocked_4th_multi = client.post(
+    # Unauthenticated 5th-event registration with matching phone also succeeds cleanly!
+    ok_5th_multi = client.post(
         "/player/register/multi",
         data={
-            "event_slugs": ["chess"],
+            "event_slugs": ["volleyball"],
             "gender": "boys",
             "roll_no": "23MLT801",
             "full_name": "Kiran Chowdary",
             "year": "B.Sc. 2nd Year",
             "department": "BSC-ANAESTHESIA",
             "phone": "9876508001",
-            "spec_chess": "Rapid & Blitz Specialist",
+            "spec_volleyball": "Libero",
         },
     )
-    assert blocked_4th_multi.status_code == 400
-    assert "Maximum 3 events allowed per student." in blocked_4th_multi.text
+    assert ok_5th_multi.status_code == 201
+    assert "All Registered Events Linked to Your Single Login (5 / 8)" in ok_5th_multi.text
 
-    # 6. Admin 1. Players displays '3 Events • 1 Login' and shared photo survives partial deletion!
+    # 6. Admin 1. Players displays '5 Events • 1 Login' and shared photo survives partial deletion!
     csrf = _login_and_get_csrf(client)
     adm_players = client.get("/admin?section=players&q=23MLT801")
     assert adm_players.status_code == 200
-    assert "3 Events • 1 Login" in adm_players.text
+    assert "5 Events • 1 Login" in adm_players.text
 
     with SessionLocal() as db:
         kiran_regs = (
@@ -3051,33 +3052,23 @@ def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client:
             .order_by(PlayerRegistration.id.asc())
             .all()
         )
-        assert [r.photo_url for r in kiran_regs] == [shared_photo_url] * 3
+        assert [r.photo_url for r in kiran_regs] == [shared_photo_url] * 5
         kiran_reg_ids = [r.id for r in kiran_regs]
 
-    # Deleting 1st registration leaves shared photo file intact for remaining 2 events
+    # Deleting 1st..4th registrations leaves shared photo file intact; deleting 5th removes it
+    for rid in kiran_reg_ids[:-1]:
+        assert (
+            client.post(
+                f"/admin/players/{rid}/delete",
+                data={"csrf_token": csrf},
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+        assert shared_photo_file.is_file()
     assert (
         client.post(
-            f"/admin/players/{kiran_reg_ids[0]}/delete",
-            data={"csrf_token": csrf},
-            follow_redirects=False,
-        ).status_code
-        == 303
-    )
-    assert shared_photo_file.is_file()
-
-    # Deleting remaining registrations cleans up the shared photo file only once unreferenced
-    assert (
-        client.post(
-            f"/admin/players/{kiran_reg_ids[1]}/delete",
-            data={"csrf_token": csrf},
-            follow_redirects=False,
-        ).status_code
-        == 303
-    )
-    assert shared_photo_file.is_file()
-    assert (
-        client.post(
-            f"/admin/players/{kiran_reg_ids[2]}/delete",
+            f"/admin/players/{kiran_reg_ids[-1]}/delete",
             data={"csrf_token": csrf},
             follow_redirects=False,
         ).status_code
