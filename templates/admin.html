@@ -395,7 +395,7 @@
             <span class="pill-badge" style="font-size:11px; padding:2px 8px;">No Logo Yet</span>
             {% endif %}
           </div>
-          <label class="admin-mini-label" for="team-logo-{{ t.id }}">Upload Team Logo</label>
+          <label class="admin-mini-label" for="team-logo-{{ t.id }}">Upload Team Logo (max {{ max_upload_mb|default('7', true) }} MB)</label>
           <input id="team-logo-{{ t.id }}" name="logo" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="form-control" style="margin-bottom:8px; padding:5px 8px; font-size:12px;" form="team-form-{{ t.id }}" />
 
           <div style="margin-bottom:8px;">
@@ -919,7 +919,7 @@
 </div>
 
 <div class="glass-panel" style="padding:20px; margin-bottom:20px;">
-  <h3 style="margin-top:0; color:var(--maroon);">Upload New Homepage Banner Slide (JPG / PNG / WebP, max {{ max_upload_mb|default('3.5', true) }} MB)</h3>
+  <h3 style="margin-top:0; color:var(--maroon);">Upload New Homepage Banner Slide (JPG / PNG / WebP, max {{ max_upload_mb|default('7', true) }} MB)</h3>
   <form method="post" action="/admin/slides/create" enctype="multipart/form-data" class="form-grid">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
     <div class="form-field">

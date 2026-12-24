@@ -11,7 +11,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 import anyio
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
-from fastapi.exception_handlers import http_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -28,7 +28,7 @@ from app.config import (
     DISABLE_DOCS,
     GOOGLE_SITE_VERIFICATION,
     IS_HTTPS,
-    MAX_UPLOAD_MB_LABEL,
+    MAX_CLIENT_UPLOAD_MB_LABEL,
     R2_PUBLIC_URL,
     STATIC_DIR,
     SUPABASE_URL,
@@ -251,29 +251,114 @@ if not USE_R2_STORAGE and not USE_SUPABASE_STORAGE:
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 
+def _wants_json_error(request: Request) -> bool:
+    path = request.url.path
+    if path.startswith("/api/") or path.startswith("/partials/"):
+        return True
+    accept = (request.headers.get("accept") or "").lower()
+    return "application/json" in accept and "text/html" not in accept
+
+
+_ERROR_TITLES: dict[int, tuple[str, str]] = {
+    400: ("INVALID REQUEST", "Please Check Your Submission"),
+    401: ("SIGN IN REQUIRED", "Authentication Needed"),
+    403: ("ACCESS RESTRICTED", "Request Could Not Be Authorized"),
+    404: ("ARENA NOT FOUND", "This Page Has Left the Arena"),
+    405: ("METHOD NOT ALLOWED", "Action Not Supported"),
+    413: ("FILE TOO LARGE", "Image Exceeds Upload Limit"),
+    422: ("VALIDATION ERROR", "Please Check Required Fields"),
+    429: ("TOO MANY REQUESTS", "Please Wait a Few Minutes"),
+    500: ("TEMPORARY ERROR", "Something Went Wrong"),
+    502: ("UPSTREAM ERROR", "Service Temporarily Unavailable"),
+    503: ("SERVICE BUSY", "Temporarily Unavailable"),
+}
+
+
+def _standalone_error_html(status_code: int, title: str, message: str) -> HTMLResponse:
+    safe_title = xml_escape(title)
+    safe_msg = xml_escape(message)
+    return HTMLResponse(
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'/>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'/>"
+        f"<title>Error {status_code} — ASHTAYODH</title>"
+        "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
+        "background:linear-gradient(145deg,#581818,#281818);font-family:Poppins,system-ui,sans-serif;padding:24px;color:#281818;}"
+        ".card{max-width:560px;width:100%;background:#FFFBEF;border:2px solid #FEBB60;border-radius:16px;padding:34px 26px;text-align:center;"
+        "box-shadow:0 20px 50px rgba(0,0,0,.35);}h1{color:#902724;margin:8px 0 12px;font-size:24px;}"
+        "p{margin:0 0 22px;line-height:1.55;font-size:14px;}.tag{font-size:11px;font-weight:700;letter-spacing:.14em;color:#B53522;text-transform:uppercase;}"
+        "a{display:inline-block;padding:10px 18px;margin:4px;border-radius:10px;text-decoration:none;font-weight:700;font-size:13px;}"
+        ".gold{background:#FEBB60;color:#281818;}.maroon{background:#902724;color:#FFFBEF;}</style></head>"
+        f"<body><div class='card'><div class='tag'>ERROR {status_code}</div><h1>{safe_title}</h1>"
+        f"<p>{safe_msg}</p><a class='gold' href='/'>← Back to Home</a><a class='maroon' href='/events'>Browse 8 Events</a>"
+        "</div></body></html>",
+        status_code=status_code,
+    )
+
+
+def _render_error_response(request: Request, status_code: int, message: str) -> Response:
+    if _wants_json_error(request):
+        return JSONResponse({"detail": message}, status_code=status_code)
+    kicker, title = _ERROR_TITLES.get(status_code, ("PORTAL NOTICE", "Request Could Not Be Completed"))
+    tpl_name = "404.html" if status_code == 404 and (TEMPLATES_DIR / "404.html").is_file() else "error.html"
+    if (TEMPLATES_DIR / tpl_name).is_file():
+        try:
+            with SessionLocal() as db:
+                admin = get_current_admin(request, db)
+                ctx = _base_context(request, db, admin)
+                ctx.update(
+                    {
+                        "active_slug": "",
+                        "status_code": status_code,
+                        "error_kicker": kicker,
+                        "error_title": title,
+                        "error_message": message,
+                        "detail": message,
+                    }
+                )
+                return templates.TemplateResponse(request, tpl_name, ctx, status_code=status_code)
+        except Exception as render_exc:
+            _logger.warning("Could not render %s template for %s: %s", tpl_name, status_code, render_exc)
+    return _standalone_error_html(status_code, title, message)
+
+
 @app.exception_handler(StarletteHTTPException)
 async def custom_http_exception_handler(request: Request, exc: StarletteHTTPException):
-    path = request.url.path
-    if exc.status_code == 404 and not (path.startswith("/api/") or path.startswith("/partials/")):
-        if (TEMPLATES_DIR / "404.html").is_file():
-            try:
-                with SessionLocal() as db:
-                    admin = get_current_admin(request, db)
-                    ctx = _base_context(request, db, admin)
-                    ctx.update({"active_slug": "", "detail": str(exc.detail or "Page not found.")})
-                    return templates.TemplateResponse(request, "404.html", ctx, status_code=404)
-            except Exception as render_exc:
-                _logger.warning("Could not render 404 template: %s", render_exc)
-        return HTMLResponse(
-            "<!doctype html><html lang='en'><head><meta charset='utf-8'/>"
-            "<title>404 — Not Found | ASHTAYODH</title></head>"
-            "<body style='font-family:sans-serif;text-align:center;padding:48px;'>"
-            "<h1>404 — Page Not Found</h1>"
-            "<p>The requested page could not be found.</p>"
-            "<p><a href='/'>Return to ASHTAYODH Home</a></p></body></html>",
-            status_code=404,
+    detail = str(exc.detail or _ERROR_TITLES.get(exc.status_code, ("", "Request could not be completed."))[1])
+    if exc.status_code == 413:
+        detail = (
+            f"Uploaded file is too large. Please upload a JPG, PNG, or WebP image up to "
+            f"{MAX_CLIENT_UPLOAD_MB_LABEL} MB."
         )
-    return await http_exception_handler(request, exc)
+    resp = _render_error_response(request, exc.status_code, detail)
+    if exc.headers:
+        for k, v in exc.headers.items():
+            resp.headers.setdefault(k, v)
+    return resp
+
+
+@app.exception_handler(RequestValidationError)
+async def custom_validation_exception_handler(request: Request, exc: RequestValidationError):
+    if _wants_json_error(request):
+        return JSONResponse({"detail": exc.errors()}, status_code=422)
+    fields = []
+    for err in exc.errors()[:4]:
+        loc = " ".join(str(part) for part in err.get("loc", ()) if part not in ("body", "query", "path"))
+        msg = str(err.get("msg", "Invalid value"))
+        fields.append(f"{loc}: {msg}" if loc else msg)
+    summary = "Please check your form details and try again."
+    if fields:
+        summary = f"Some fields need attention — {'; '.join(fields)}."
+    return _render_error_response(request, 422, summary)
+
+
+@app.exception_handler(Exception)
+async def custom_unhandled_exception_handler(request: Request, exc: Exception):
+    _logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    return _render_error_response(
+        request,
+        500,
+        "Something went wrong while processing your request. The portal is still running safely — please go back and try again.",
+    )
 
 
 @app.middleware("http")
@@ -281,7 +366,15 @@ async def security_headers_middleware(request: Request, call_next):
     path = request.url.path
     is_static = path.startswith("/static/") or path == "/favicon.ico"
     if not is_static and not _db_initialized:
-        await anyio.to_thread.run_sync(_ensure_db_initialized)
+        try:
+            await anyio.to_thread.run_sync(_ensure_db_initialized)
+        except Exception:
+            _logger.exception("Database initialization failed during request %s", path)
+            return _standalone_error_html(
+                503,
+                "Temporarily Unavailable",
+                "The portal is reconnecting to its database. Please wait a moment and refresh.",
+            )
     response: Response = await call_next(request)
     has_session_cookie = bool(
         request.cookies.get(SESSION_COOKIE_NAME) or request.cookies.get(PLAYER_COOKIE_NAME)
@@ -498,7 +591,7 @@ def _base_context(
         "og_image_url": f"{CANONICAL_BASE_URL}/static/images/og-cover.jpg?v=1",
         "meta_description": _DEFAULT_META_DESCRIPTION,
         "google_site_verification": GOOGLE_SITE_VERIFICATION,
-        "max_upload_mb": MAX_UPLOAD_MB_LABEL,
+        "max_upload_mb": MAX_CLIENT_UPLOAD_MB_LABEL,
         "finance_is_public": finance_public,
         "college_name": settings_map.get("college_name", "NRI Institute of Technology"),
         "festival_title": settings_map.get("festival_title", "ASHTAYODH"),
@@ -1592,7 +1685,7 @@ async def _handle_player_registration_submit(
             photo_url = reusable_photo
             uploaded_new_photo = False
         else:
-            error_msg = f"Please upload your player photo (JPG, PNG, or WebP, max {MAX_UPLOAD_MB_LABEL} MB)."
+            error_msg = f"Please upload your player photo (JPG, PNG, or WebP, max {MAX_CLIENT_UPLOAD_MB_LABEL} MB)."
             error_status = 400
 
     def _render_error(err: str, status_code: int) -> HTMLResponse:

@@ -383,58 +383,237 @@ document.addEventListener("DOMContentLoaded", () => {
   const playerPhotoInput = document.getElementById("photo");
   const playerPhotoPreview = document.getElementById("playerPhotoPreview");
   const playerPhotoPreviewImg = document.getElementById("playerPhotoPreviewImg");
-  const playerPhotoError = document.getElementById("playerPhotoError");
-  if (
-    playerPhotoInput instanceof HTMLInputElement &&
-    playerPhotoPreview instanceof HTMLElement &&
-    playerPhotoPreviewImg instanceof HTMLImageElement
-  ) {
-    const MAX_PHOTO_BYTES = 3.5 * 1024 * 1024;
-    const ALLOWED_PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-    let currentPhotoObjectUrl = "";
+  // 2c. Global 7 MB Image Validator & Client-Side Auto-Compression (prevents Vercel 413 screens)
+  const MAX_USER_IMAGE_BYTES = 7 * 1024 * 1024;
+  const MAX_SERVER_SAFE_BYTES = 3.4 * 1024 * 1024;
+  const COMPRESS_TRIGGER_BYTES = 1.2 * 1024 * 1024;
+  const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+  const fileCompressPromises = new WeakMap();
 
-    const clearPhotoPreview = (errMsg = "") => {
-      if (currentPhotoObjectUrl) {
-        URL.revokeObjectURL(currentPhotoObjectUrl);
-        currentPhotoObjectUrl = "";
-      }
-      playerPhotoPreview.hidden = true;
-      playerPhotoPreviewImg.removeAttribute("src");
-      if (playerPhotoError instanceof HTMLElement) {
-        playerPhotoError.textContent = errMsg;
-        playerPhotoError.hidden = !errMsg;
-      }
-    };
+  const getOrCreateFileErrorEl = (input) => {
+    if (input === playerPhotoInput) {
+      const existing = document.getElementById("playerPhotoError");
+      if (existing instanceof HTMLElement) return existing;
+    }
+    const next = input.nextElementSibling;
+    if (next instanceof HTMLElement && next.dataset.uploadErrorFor === input.name) {
+      return next;
+    }
+    const el = document.createElement("div");
+    el.className = "ai-status-msg is-error";
+    el.setAttribute("aria-live", "polite");
+    el.dataset.uploadErrorFor = input.name || "file";
+    el.hidden = true;
+    input.insertAdjacentElement("afterend", el);
+    return el;
+  };
 
-    playerPhotoInput.addEventListener("change", () => {
-      const file = playerPhotoInput.files && playerPhotoInput.files[0];
-      if (!file) {
-        clearPhotoPreview("");
-        return;
+  const setFileError = (input, msg) => {
+    const el = getOrCreateFileErrorEl(input);
+    el.textContent = msg;
+    el.hidden = !msg;
+  };
+
+  const compressImageFile = async (file, isSmallAsset) => {
+    const maxEdge = isSmallAsset ? 900 : 1600;
+    const imgUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Could not decode image."));
+        el.src = imgUrl;
+      });
+      const srcW = img.naturalWidth || img.width;
+      const srcH = img.naturalHeight || img.height;
+      const scale = Math.min(1, maxEdge / Math.max(srcW, srcH, 1));
+      const dstW = Math.max(1, Math.round(srcW * scale));
+      const dstH = Math.max(1, Math.round(srcH * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = dstW;
+      canvas.height = dstH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return file;
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, dstW, dstH);
+      ctx.drawImage(img, 0, 0, dstW, dstH);
+
+      const baseName = (file.name || "image").replace(/\.[^.]+$/, "") || "image";
+      for (const quality of [0.85, 0.74, 0.62, 0.5]) {
+        const blob = await new Promise((resolve) =>
+          canvas.toBlob((b) => resolve(b), "image/jpeg", quality)
+        );
+        if (blob && blob.size <= MAX_SERVER_SAFE_BYTES) {
+          return new File([blob], `${baseName}.jpg`, {
+            type: "image/jpeg",
+            lastModified: Date.now(),
+          });
+        }
+        if (quality === 0.5 && blob && blob.size < file.size) {
+          return new File([blob], `${baseName}.jpg`, {
+            type: "image/jpeg",
+            lastModified: Date.now(),
+          });
+        }
       }
-      if (!ALLOWED_PHOTO_TYPES.has(file.type)) {
-        playerPhotoInput.value = "";
-        clearPhotoPreview("Please select a JPG, PNG, or WebP image file.");
-        return;
+      return file;
+    } finally {
+      URL.revokeObjectURL(imgUrl);
+    }
+  };
+
+  const replaceInputFile = (input, newFile) => {
+    if (typeof DataTransfer === "undefined") return false;
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(newFile);
+      input.files = dt.files;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  let currentPhotoObjectUrl = "";
+
+  const clearPlayerPhotoPreview = () => {
+    if (currentPhotoObjectUrl) {
+      URL.revokeObjectURL(currentPhotoObjectUrl);
+      currentPhotoObjectUrl = "";
+    }
+    if (playerPhotoPreview instanceof HTMLElement) playerPhotoPreview.hidden = true;
+    if (playerPhotoPreviewImg instanceof HTMLImageElement) playerPhotoPreviewImg.removeAttribute("src");
+  };
+
+  const showPlayerPhotoPreview = (file) => {
+    if (!(playerPhotoPreview instanceof HTMLElement) || !(playerPhotoPreviewImg instanceof HTMLImageElement)) {
+      return;
+    }
+    clearPlayerPhotoPreview();
+    currentPhotoObjectUrl = URL.createObjectURL(file);
+    playerPhotoPreviewImg.src = currentPhotoObjectUrl;
+    playerPhotoPreview.hidden = false;
+  };
+
+  window.addEventListener("pagehide", () => clearPlayerPhotoPreview());
+
+  const processFileInput = async (input) => {
+    const file = input.files && input.files[0];
+    if (!file) {
+      setFileError(input, "");
+      if (input === playerPhotoInput) clearPlayerPhotoPreview();
+      return true;
+    }
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      input.value = "";
+      if (input === playerPhotoInput) clearPlayerPhotoPreview();
+      setFileError(input, "Please select a JPG, PNG, or WebP image file.");
+      return false;
+    }
+    if (file.size > MAX_USER_IMAGE_BYTES) {
+      const mb = (file.size / (1024 * 1024)).toFixed(1);
+      input.value = "";
+      if (input === playerPhotoInput) clearPlayerPhotoPreview();
+      setFileError(input, `Image is ${mb} MB. Maximum allowed size is 7 MB.`);
+      return false;
+    }
+
+    setFileError(input, "");
+    const isSmallAsset = input.name === "photo" || input.name === "logo" || input === playerPhotoInput;
+    let finalFile = file;
+    if (file.size > COMPRESS_TRIGGER_BYTES) {
+      try {
+        const compressed = await compressImageFile(file, isSmallAsset);
+        if (compressed.size < file.size && replaceInputFile(input, compressed)) {
+          finalFile = compressed;
+        }
+      } catch {
+        // Keep original file if browser canvas decode fails; size check below guards Vercel 413
       }
-      if (file.size > MAX_PHOTO_BYTES) {
-        playerPhotoInput.value = "";
-        clearPhotoPreview("Image is too large. Please upload a photo up to 3.5 MB.");
-        return;
-      }
-      clearPhotoPreview("");
-      currentPhotoObjectUrl = URL.createObjectURL(file);
-      playerPhotoPreviewImg.src = currentPhotoObjectUrl;
-      playerPhotoPreview.hidden = false;
+    }
+    if (finalFile.size > MAX_SERVER_SAFE_BYTES) {
+      const mb = (finalFile.size / (1024 * 1024)).toFixed(1);
+      input.value = "";
+      if (input === playerPhotoInput) clearPlayerPhotoPreview();
+      setFileError(
+        input,
+        `Image remained ${mb} MB after optimization. Please choose a smaller JPG, PNG, or WebP image.`
+      );
+      return false;
+    }
+    if (input === playerPhotoInput) showPlayerPhotoPreview(finalFile);
+    return true;
+  };
+
+  const allFileInputs = Array.from(document.querySelectorAll('input[type="file"]')).filter(
+    (el) => el instanceof HTMLInputElement
+  );
+  allFileInputs.forEach((input) => {
+    input.addEventListener("change", () => {
+      const p = processFileInput(input);
+      fileCompressPromises.set(input, p);
     });
+  });
 
-    window.addEventListener("pagehide", () => {
-      if (currentPhotoObjectUrl) {
-        URL.revokeObjectURL(currentPhotoObjectUrl);
-        currentPhotoObjectUrl = "";
+  // Safety guard on submit (also catches inputs associated via external form="id" attribute)
+  document.addEventListener("submit", async (event) => {
+    const form = event.target instanceof HTMLFormElement ? event.target : null;
+    if (!form || form.dataset.uploadReady === "true") return;
+    const inputs = allFileInputs.filter((inp) => inp.form === form && inp.files && inp.files.length > 0);
+    if (inputs.length === 0) return;
+
+    const needsWait = inputs.some((inp) => {
+      const f = inp.files && inp.files[0];
+      return f && (f.size > COMPRESS_TRIGGER_BYTES || f.size > MAX_USER_IMAGE_BYTES || !ALLOWED_IMAGE_TYPES.has(f.type));
+    });
+    if (!needsWait && inputs.every((inp) => !fileCompressPromises.has(inp))) return;
+
+    event.preventDefault();
+    const submitBtn = form.querySelector('button[type="submit"], input[type="submit"]');
+    const oldText = submitBtn instanceof HTMLButtonElement ? submitBtn.textContent : "";
+    if (submitBtn instanceof HTMLButtonElement) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Optimizing image…";
+    }
+    let allOk = true;
+    let firstBad = null;
+    for (const inp of inputs) {
+      const prev = fileCompressPromises.get(inp);
+      const ok = prev ? await prev : await processFileInput(inp);
+      if (!ok && allOk) {
+        allOk = false;
+        firstBad = inp;
+      }
+    }
+    if (submitBtn instanceof HTMLButtonElement) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = oldText;
+    }
+    if (!allOk) {
+      if (firstBad) firstBad.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "center" });
+      return;
+    }
+    form.dataset.uploadReady = "true";
+    if (typeof form.requestSubmit === "function") {
+      form.requestSubmit(event.submitter || undefined);
+    } else {
+      form.submit();
+    }
+    window.setTimeout(() => {
+      delete form.dataset.uploadReady;
+    }, 500);
+  });
+
+  // Back button helper on branded error pages (CSP-safe)
+  document.querySelectorAll("[data-go-back]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (window.history.length > 1) {
+        window.history.back();
+      } else {
+        window.location.href = "/";
       }
     });
-  }
+  });
 
   // 3. Staggered Scroll-Reveal Entrance
   const revealEls = Array.from(document.querySelectorAll(".reveal-on-scroll"));

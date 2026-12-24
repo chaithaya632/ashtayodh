@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Error {{ status_code }} — {{ festival_title }}{% endblock %}
+
+{% block content %}
+<section class="glass-panel ornate-corners" style="max-width: 660px; margin: 44px auto; padding: 38px 28px; text-align: center;" aria-labelledby="errorPageTitle">
+  <span class="corner-filigree tl" aria-hidden="true"></span>
+  <span class="corner-filigree tr" aria-hidden="true"></span>
+  <span class="corner-filigree bl" aria-hidden="true"></span>
+  <span class="corner-filigree br" aria-hidden="true"></span>
+  <span class="arena-kicker">ERROR {{ status_code }} • {{ error_kicker|default('REQUEST NOTICE', true) }}</span>
+  <h1 id="errorPageTitle" class="panel-heading" style="font-size: 26px; margin: 8px 0 10px;">{{ error_title|default('Something Went Wrong', true) }}</h1>
+  <p style="margin: 0 auto 22px; max-width: 520px; color: var(--espresso); font-size: 14px; line-height: 1.6;">
+    {{ error_message|default('The portal is still running safely. Please go back and try again.', true) }}
+  </p>
+  <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+    <button type="button" class="btn btn-gold" data-go-back>← Go Back</button>
+    <a href="/" class="btn btn-maroon">Home Page</a>
+    <a href="/events" class="btn btn-ghost">Browse 8 Events</a>
+  </div>
+</section>
+{% endblock %}

@@ -115,8 +115,11 @@ else:
             )
     ADMIN_PASSWORD = _env_admin_password
 
-MAX_UPLOAD_BYTES = 3_500_000  # 3.5 MB (fits cleanly under Vercel 4.5 MB multipart limit)
-MAX_UPLOAD_MB_LABEL = "3.5"
+MAX_CLIENT_UPLOAD_BYTES = 7 * 1024 * 1024  # 7 MB accepted & auto-optimized in browser
+MAX_CLIENT_UPLOAD_MB_LABEL = "7"
+# Vercel enforces a hard 4.5 MB request-body ceiling before Python runs, so server accepts <= 3.5 MB on Vercel
+MAX_UPLOAD_BYTES = 3_500_000 if IS_VERCEL else MAX_CLIENT_UPLOAD_BYTES
+MAX_UPLOAD_MB_LABEL = "3.5" if IS_VERCEL else MAX_CLIENT_UPLOAD_MB_LABEL
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
 # Optional Cloudflare R2 / S3 storage

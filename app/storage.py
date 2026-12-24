@@ -13,6 +13,8 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.config import (
     ALLOWED_IMAGE_EXTENSIONS,
+    IS_VERCEL,
+    MAX_CLIENT_UPLOAD_MB_LABEL,
     MAX_UPLOAD_BYTES,
     MAX_UPLOAD_MB_LABEL,
     R2_ACCESS_KEY_ID,
@@ -158,9 +160,15 @@ async def save_uploaded_image(upload: UploadFile, subdir: str = "general") -> st
             detail="Uploaded file is empty.",
         )
     if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        detail = (
+            f"Image exceeds the {MAX_UPLOAD_MB_LABEL} MB server limit. "
+            f"Please keep JavaScript enabled so images up to {MAX_CLIENT_UPLOAD_MB_LABEL} MB auto-compress before upload."
+            if IS_VERCEL
+            else f"Image exceeds the {MAX_CLIENT_UPLOAD_MB_LABEL} MB size limit."
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Image exceeds the {MAX_UPLOAD_MB_LABEL} MB size limit.",
+            detail=detail,
         )
 
     safe_subdir = _sanitize_subdir(subdir)
