@@ -682,12 +682,15 @@ h1, h2, h3, h4 {
 
 .slider-shell {
   position: relative;
-  height: 490px;
+  width: 100%;
+  max-width: 1060px;
+  height: auto;
+  aspect-ratio: 16 / 9;
   overflow: hidden;
-  margin-bottom: 14px;
+  margin: 0 auto 14px;
   border: none;
   border-radius: 14px;
-  background: var(--espresso);
+  background: var(--ink-dark);
   box-shadow: 0 20px 48px rgba(56, 28, 22, 0.38);
 }
 .slider-track { position: relative; width: 100%; height: 100%; }
@@ -695,7 +698,7 @@ h1, h2, h3, h4 {
 .hero-slide { position: absolute; inset: 0; opacity: 0; transition: opacity 0.85s var(--ease-museum); pointer-events: none; }
 .hero-slide.is-active { opacity: 1; pointer-events: auto; }
 
-.hero-slide img { width: 100%; height: 100%; object-fit: cover; object-position: center center; display: block; }
+.hero-slide img { width: 100%; height: 100%; object-fit: contain; object-position: center center; display: block; }
 
 .hero-slide-overlay {
   position: absolute;
@@ -847,7 +850,8 @@ h1, h2, h3, h4 {
   .header-actions { gap: 6px; }
   .header-actions .pill-badge { padding: 5px 10px; font-size: 11.5px; }
   .form-control { font-size: 16px; }
-  .slider-shell { height: 280px; }
+  .slider-shell { height: 280px; aspect-ratio: auto; max-width: none; }
+  .hero-slide img { object-fit: cover; }
   .slider-arrow { width: 38px; height: 38px; font-size: 16px; }
   .slider-arrow.prev { left: 8px; }
   .slider-arrow.next { right: 8px; }

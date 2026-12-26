@@ -3556,7 +3556,7 @@ def test_frontend_static_contract_smoke():
     app_js = (root / "frontend" / "static" / "js" / "app.js").read_text(encoding="utf-8")
 
     assert 'data-team-id="{{ row.team.id }}"' in modal_html
-    assert "style.css?v=35" in base_html
+    assert "style.css?v=36" in base_html
     assert "app.js?v=25" in base_html
     assert "MAX_SERVER_SAFE_BYTES = 3_300_000" in app_js
 
