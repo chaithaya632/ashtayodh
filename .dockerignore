@@ -10,5 +10,6 @@ uploads/
 .venv/
 .vercel/
 .pytest_cache/
+tests/
 __pycache__/
 *.pyc

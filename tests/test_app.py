@@ -20,8 +20,10 @@ from backend.main import app
 from backend.security import (
     account_login_rate_limiter,
     ai_rate_limiter,
+    ip_login_rate_limiter,
     login_rate_limiter,
     pdf_rate_limiter,
+    registration_rate_limiter,
 )
 from backend.services import seed_initial_data
 
@@ -29,6 +31,8 @@ from backend.services import seed_initial_data
 @pytest.fixture(autouse=True)
 def reset_db():
     login_rate_limiter.clear()
+    ip_login_rate_limiter.clear()
+    registration_rate_limiter.clear()
     account_login_rate_limiter.clear()
     pdf_rate_limiter.clear()
     ai_rate_limiter.clear()
@@ -3075,6 +3079,486 @@ def test_multi_event_registration_max3_photo_reuse_and_unified_dashboard(client:
         == 303
     )
     assert not shared_photo_file.exists()
+
+
+def test_non_ascii_csrf_and_unicode_digit_phone_rejected(client: TestClient):
+    from backend.security import verify_csrf
+
+    assert verify_csrf({"csrf": "ascii-token"}, "\u096f\u00e9") is False
+
+    csrf = _login_and_get_csrf(client)
+    bad_form_csrf = client.post(
+        "/admin/tabs/create",
+        data={"title": "NonAscii", "csrf_token": "caf\u00e9\u096f"},
+    )
+    assert bad_form_csrf.status_code == 403
+
+    bad_json_csrf = client.post(
+        "/admin/tabs/ai-enhance",
+        json={"title": "Notice", "content": "Draft text", "csrf_token": "caf\u00e9\u096f"},
+        headers={"Accept": "application/json"},
+    )
+    assert bad_json_csrf.status_code == 403
+
+    bad_hdr_csrf = client.post(
+        "/admin/tabs/ai-enhance",
+        json={"title": "Notice", "content": "Draft text"},
+        headers={"Accept": "application/json", "x-csrf-token": b"caf\xe9"},
+    )
+    assert bad_hdr_csrf.status_code == 403
+
+    # Ensure valid CSRF still works after rejected non-ASCII tokens
+    ok_tab = client.post(
+        "/admin/tabs/create",
+        data={"title": "Valid After NonAscii", "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert ok_tab.status_code == 303
+
+    unicode_digits = "\u096f\u096e\u096d\u096c\u096b\u096a\u0969\u0968\u0967\u0966"
+    fresh_unicode = _register_player(
+        client,
+        roll_no="23UNI001",
+        full_name="Unicode Phone Fresh",
+        phone=unicode_digits,
+    )
+    assert fresh_unicode.status_code == 400
+
+    assert (
+        _register_player(
+            client,
+            event_slug="cricket",
+            roll_no="23UNI002",
+            full_name="Unicode Phone Existing",
+            phone="9876543210",
+        ).status_code
+        == 201
+    )
+    existing_unicode = _register_player(
+        client,
+        event_slug="kabaddi",
+        roll_no="23UNI002",
+        full_name="Unicode Phone Existing",
+        phone=unicode_digits,
+        player_spec="Raider (Right/Left)",
+    )
+    assert existing_unicode.status_code == 400
+
+
+def test_custom_password_rejects_whitespace_only_and_edge_spaces(client: TestClient):
+    from urllib.parse import unquote_plus
+    from backend.models import PlayerAccount
+
+    assert (
+        _register_player(
+            client,
+            roll_no="23PWD001",
+            full_name="Whitespace Guard",
+            phone="9876509101",
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/player/login",
+            data={"roll_no": "23PWD001", "password": "9876509101"},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    dash_html = client.get("/player/dashboard").text
+    p_csrf = re.search(
+        r'action="/player/password"[\s\S]*?name="csrf_token"\s+value="([^"]+)"',
+        dash_html,
+    ).group(1)
+
+    for bad_pw in ("        ", "secret12 ", " secret12"):
+        resp = client.post(
+            "/player/password",
+            data={"current_password": "9876509101", "new_password": bad_pw, "csrf_token": p_csrf},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303
+        assert "error=" in resp.headers["location"]
+        assert "blank or start/end with spaces" in unquote_plus(resp.headers["location"])
+
+    with SessionLocal() as db:
+        acc = db.query(PlayerAccount).filter_by(roll_no="23PWD001").one()
+        assert acc.password_is_custom is False
+
+
+def test_rate_limiter_proxy_hops_eviction_ip_login_and_registration(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    from starlette.requests import Request
+    from backend.security import SlidingWindowRateLimiter, get_client_ip
+
+    # 1. Right-to-left X-Forwarded-For parsing honors TRUSTED_PROXY_HOPS and ignores leftmost spoofed IP
+    req = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/admin/login",
+            "headers": [(b"x-forwarded-for", b"1.1.1.1, 2.2.2.2, 3.3.3.3")],
+            "client": ("10.0.0.1", 12345),
+        }
+    )
+    monkeypatch.setattr("backend.security.IS_VERCEL", False)
+    monkeypatch.setattr("backend.security.TRUST_PROXY_HEADERS", True)
+    monkeypatch.setattr("backend.security.TRUSTED_PROXY_HOPS", 1)
+    assert get_client_ip(req) == "3.3.3.3"
+    monkeypatch.setattr("backend.security.TRUSTED_PROXY_HOPS", 2)
+    assert get_client_ip(req) == "2.2.2.2"
+
+    # 2. _evict_if_full preserves actively blocked keys under dummy-key spraying
+    limiter = SlidingWindowRateLimiter(max_requests=2, window_seconds=300, max_keys=4)
+    assert limiter.check_and_record("victim") is True
+    assert limiter.check_and_record("victim") is True
+    assert limiter.is_limited("victim") is True
+    for i in range(10):
+        assert limiter.check_and_record(f"spray-{i}") is True
+    assert limiter.is_limited("victim") is True
+    assert limiter.check_and_record("victim") is False
+
+    # 3. ip_login_rate_limiter throttles spraying distinct usernames & refunds on valid login
+    monkeypatch.setattr("backend.security.TRUSTED_PROXY_HOPS", 1)
+    spray_ip = "198.51.100.77"
+    for _ in range(58):
+        assert ip_login_rate_limiter.check_and_record(spray_ip) is True
+    for i in range(2):
+        r = client.post(
+            "/admin/login",
+            data={"username": f"nobody-{i}", "password": "wrong-password"},
+            headers={"X-Forwarded-For": spray_ip},
+        )
+        assert r.status_code == 401
+    blocked_spray = client.post(
+        "/admin/login",
+        data={"username": "nobody-final", "password": "wrong-password"},
+        headers={"X-Forwarded-For": spray_ip},
+    )
+    assert blocked_spray.status_code == 429
+
+    # Valid login refunds one hit via release_one
+    refund_ip = "198.51.100.88"
+    for _ in range(59):
+        assert ip_login_rate_limiter.check_and_record(refund_ip) is True
+    valid_login = client.post(
+        "/admin/login",
+        data={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
+        headers={"X-Forwarded-For": refund_ip},
+        follow_redirects=False,
+    )
+    assert valid_login.status_code == 303
+    bad_after_refund = client.post(
+        "/admin/login",
+        data={"username": "other-user", "password": "wrong-password"},
+        headers={"X-Forwarded-For": refund_ip},
+    )
+    assert bad_after_refund.status_code == 401
+    blocked_after_refund = client.post(
+        "/admin/login",
+        data={"username": "other-user-2", "password": "wrong-password"},
+        headers={"X-Forwarded-For": refund_ip},
+    )
+    assert blocked_after_refund.status_code == 429
+
+    # 4. registration_rate_limiter returns 429 after 20 unauthenticated registrations from one IP
+    reg_ip = "203.0.113.55"
+    for i in range(20):
+        resp = client.post(
+            "/player/register/cricket",
+            data={
+                "gender": "boys",
+                "roll_no": f"23RLIM{i:02d}",
+                "full_name": "Rate Limit Reg",
+                "year": "B.Sc. 2nd Year",
+                "department": "B.Sc. (MLT)",
+                "phone": "123",  # triggers fast 400 after recording rate-limit hit
+                "player_spec": "Right-Hand Batsman",
+            },
+            headers={"X-Forwarded-For": reg_ip},
+        )
+        assert resp.status_code == 400
+    reg_throttled = client.post(
+        "/player/register/cricket",
+        data={
+            "gender": "boys",
+            "roll_no": "23RLIM99",
+            "full_name": "Rate Limit Reg",
+            "year": "B.Sc. 2nd Year",
+            "department": "B.Sc. (MLT)",
+            "phone": "9876543210",
+            "player_spec": "Right-Hand Batsman",
+        },
+        headers={"X-Forwarded-For": reg_ip},
+    )
+    assert reg_throttled.status_code == 429
+
+
+def test_sqlite_foreign_keys_team_delete_clears_match_slots_and_ghost_winners(client: TestClient):
+    from sqlalchemy import text
+    from backend.models import Match
+
+    with engine.connect() as conn:
+        assert conn.execute(text("PRAGMA foreign_keys")).scalar() == 1
+
+    bracket = client.get("/api/events/cricket/bracket?division=boys").json()
+    event_id = bracket["event"]["id"]
+    r1_1 = next(m for m in bracket["matches"] if m["match_slot"] == "R1_1")
+    target_team_id = r1_1["team1_id"]
+
+    with SessionLocal() as db:
+        by_slot = {
+            m.match_slot: m
+            for m in db.query(Match).filter_by(event_id=event_id, division="boys").all()
+        }
+        by_slot["R1_1"].winner_id = target_team_id
+        by_slot["SF_1"].team1_id = target_team_id
+        by_slot["SF_1"].winner_id = target_team_id
+        by_slot["FINAL"].team1_id = target_team_id
+        by_slot["FINAL"].winner_id = target_team_id
+        db.commit()
+
+    csrf = _login_and_get_csrf(client)
+    del_resp = client.post(
+        f"/admin/teams/{target_team_id}/delete",
+        data={"csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert del_resp.status_code == 303
+
+    with SessionLocal() as db:
+        by_slot = {
+            m.match_slot: m
+            for m in db.query(Match).filter_by(event_id=event_id, division="boys").all()
+        }
+        assert by_slot["R1_1"].team1_id is None
+        assert by_slot["R1_1"].winner_id is None
+        for slot in ("SF_1", "SF_2", "FINAL"):
+            assert by_slot[slot].team1_id != target_team_id
+            assert by_slot[slot].team2_id != target_team_id
+            assert by_slot[slot].winner_id != target_team_id
+        assert by_slot["SF_1"].winner_id is None
+        assert by_slot["FINAL"].winner_id is None
+
+
+def test_upload_hardening_gif_animated_webp_and_transparent_png(client: TestClient):
+    # 1. GIF bytes disguised as .png rejected with 400
+    gif_buf = io.BytesIO()
+    Image.new("RGB", (60, 60), color=(255, 0, 0)).save(gif_buf, format="GIF")
+    gif_resp = client.post(
+        "/player/register/cricket",
+        data={
+            "gender": "boys",
+            "roll_no": "23IMG001",
+            "full_name": "Gif Disguised",
+            "year": "B.Sc. 2nd Year",
+            "department": "B.Sc. (MLT)",
+            "phone": "9876509201",
+            "player_spec": "Right-Hand Batsman",
+        },
+        files={"photo": ("fake.png", gif_buf.getvalue(), "image/png")},
+    )
+    assert gif_resp.status_code == 400
+
+    # 2. Animated WebP rejected with 400
+    anim_buf = io.BytesIO()
+    frame1 = Image.new("RGB", (60, 60), color=(255, 0, 0))
+    frame2 = Image.new("RGB", (60, 60), color=(0, 0, 255))
+    frame1.save(anim_buf, format="WEBP", save_all=True, append_images=[frame2], duration=100, loop=0)
+    anim_resp = client.post(
+        "/player/register/cricket",
+        data={
+            "gender": "boys",
+            "roll_no": "23IMG002",
+            "full_name": "Anim Webp",
+            "year": "B.Sc. 2nd Year",
+            "department": "B.Sc. (MLT)",
+            "phone": "9876509202",
+            "player_spec": "Right-Hand Batsman",
+        },
+        files={"photo": ("anim.webp", anim_buf.getvalue(), "image/webp")},
+    )
+    assert anim_resp.status_code == 400
+
+    # 3. Transparent RGBA PNG logo preserves alpha channel when re-encoded to WebP
+    rgba = Image.new("RGBA", (120, 120), color=(0, 0, 0, 0))
+    for x in range(30, 90):
+        for y in range(30, 90):
+            rgba.putpixel((x, y), (144, 39, 36, 255))
+    png_buf = io.BytesIO()
+    rgba.save(png_buf, format="PNG")
+
+    csrf = _login_and_get_csrf(client)
+    team = client.get("/api/events/cricket/bracket?division=boys").json()["teams"][0]
+    logo_resp = client.post(
+        f"/admin/teams/{team['id']}/update",
+        data={"name": team["name"], "csrf_token": csrf},
+        files={"logo": ("alpha_logo.png", png_buf.getvalue(), "image/png")},
+        follow_redirects=False,
+    )
+    assert logo_resp.status_code == 303
+    logo_url = client.get(f"/api/events/cricket/teams/{team['id']}/stats").json()["team"]["logo_url"]
+    logo_path = storage_mod.UPLOAD_DIR / logo_url.removeprefix("/uploads/")
+    assert logo_path.is_file()
+    with Image.open(logo_path) as stored:
+        assert stored.format == "WEBP"
+        assert "A" in stored.getbands()
+        assert stored.convert("RGBA").getpixel((5, 5))[3] == 0
+        assert stored.convert("RGBA").getpixel((60, 60))[3] == 255
+
+
+def test_pdf_and_team_details_oversized_safety(client: TestClient):
+    import json
+    from backend.models import Event, Team, TeamStat
+    from backend.pdf import build_team_stats_pdf
+
+    csrf = _login_and_get_csrf(client)
+    team = client.get("/api/events/cricket/bracket?division=boys").json()["teams"][0]
+    tid = team["id"]
+
+    # 1. details > 2000 chars is capped cleanly
+    cap_resp = client.post(
+        f"/admin/teams/{tid}/update",
+        data={"name": team["name"], "details": "D" * 3000, "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert cap_resp.status_code == 303
+    saved_details = client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]["details"]
+    assert len(saved_details) == 2000
+
+    # 2. extra_json > 8000 chars returns 400
+    over_extra = client.post(
+        f"/admin/teams/{tid}/update",
+        data={"name": team["name"], "extra_json": json.dumps({"k": "x" * 8100}), "csrf_token": csrf},
+    )
+    assert over_extra.status_code == 400
+
+    # 3. Invalid-type or malformed extra_json degrades cleanly to {}
+    for raw_extra in ("[1, 2, 3]", '"plain-str"', "42", "null", "{bad json"):
+        resp = client.post(
+            f"/admin/teams/{tid}/update",
+            data={"name": team["name"], "extra_json": raw_extra, "csrf_token": csrf},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303
+        assert client.get(f"/api/events/cricket/teams/{tid}/stats").json()["team"]["extra"] == {}
+
+    # 4. build_team_stats_pdf handles oversized unbroken details & extra_json without LayoutError
+    with SessionLocal() as db:
+        db_team = db.get(Team, tid)
+        db_event = db.get(Event, db_team.event_id)
+        db_team.details = "X" * 10000
+        if not db_team.stats:
+            db_team.stats = TeamStat(team_id=db_team.id)
+        db_team.stats.extra_json = json.dumps({"note": "Y" * 10000})
+        db.flush()
+        pdf_bytes = build_team_stats_pdf(
+            db_event,
+            db_team,
+            [{"team": db_team, "played": 1, "won": 1, "lost": 0, "points": 2}],
+        )
+        db.rollback()
+    assert pdf_bytes.startswith(b"%PDF-")
+
+
+def test_error_handlers_bare_303_static_404_and_security_headers(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    # 1. Unauthenticated /admin returns bare 303 with empty body
+    unauth = client.get("/admin", follow_redirects=False)
+    assert unauth.status_code == 303
+    assert unauth.headers["location"] == "/admin/login"
+    assert unauth.content == b""
+
+    # 2. Missing static asset returns plain text 404
+    missing_css = client.get("/static/nonexistent-xyz.css")
+    assert missing_css.status_code == 404
+    assert "text/plain" in missing_css.headers["content-type"]
+    assert missing_css.text == "Not found"
+
+    # 3. Security headers on 500 response
+    def _boom(_db):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("backend.main.compute_finance_summary", _boom)
+    with TestClient(app, raise_server_exceptions=False) as err_client:
+        resp_500 = err_client.get("/api/finance")
+    assert resp_500.status_code == 500
+    for header in ("x-content-type-options", "x-frame-options", "content-security-policy"):
+        assert header in resp_500.headers
+
+    # 4. Security headers on 503 response when DB initialization fails
+    def _db_down():
+        raise RuntimeError("db unavailable")
+
+    monkeypatch.setattr("backend.main._db_initialized", False)
+    monkeypatch.setattr("backend.main._ensure_db_initialized", _db_down)
+    resp_503 = client.get("/")
+    assert resp_503.status_code == 503
+    for header in ("x-content-type-options", "x-frame-options", "content-security-policy"):
+        assert header in resp_503.headers
+
+
+def test_ai_enhance_malformed_json_and_oversized_body(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    import anyio
+    import httpx
+    import backend.config as cfg
+    from backend.ai_enhance import AIProviderError, enhance_tab_content
+
+    class _MalformedResp:
+        def __init__(self, body: dict):
+            self.status_code = 200
+            self._body = body
+
+        def json(self):
+            return self._body
+
+    monkeypatch.setattr(cfg, "GEMINI_API_KEY", "test-gemini")
+    monkeypatch.setattr(cfg, "GROQ_API_KEY", "")
+    monkeypatch.setattr(cfg, "OPENAI_API_KEY", "")
+
+    async def _gemini_null_candidate(self, url, headers=None, json=None, **kwargs):
+        return _MalformedResp({"candidates": [None]})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _gemini_null_candidate)
+    with pytest.raises(AIProviderError):
+        anyio.run(enhance_tab_content, "Notice", "Matches start at 9 AM.")
+
+    monkeypatch.setattr(cfg, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(cfg, "GROQ_API_KEY", "test-groq")
+
+    async def _openai_bad_content(self, url, headers=None, json=None, **kwargs):
+        return _MalformedResp({"choices": [{"message": {"content": []}}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _openai_bad_content)
+    with pytest.raises(AIProviderError):
+        anyio.run(enhance_tab_content, "Notice", "Matches start at 9 AM.")
+
+    # Oversized JSON body (>32 KB) to /admin/tabs/ai-enhance returns 413
+    csrf = _login_and_get_csrf(client)
+    oversized = b'{"csrf_token":"' + csrf.encode("ascii") + b'","content":"' + (b"x" * 33_000) + b'"}'
+    resp_413 = client.post(
+        "/admin/tabs/ai-enhance",
+        content=oversized,
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+    )
+    assert resp_413.status_code == 413
+
+
+def test_frontend_static_contract_smoke():
+    root = Path(__file__).resolve().parent.parent
+    modal_html = (root / "frontend" / "templates" / "partials" / "team_stats_modal.html").read_text(encoding="utf-8")
+    base_html = (root / "frontend" / "templates" / "base.html").read_text(encoding="utf-8")
+    app_js = (root / "frontend" / "static" / "js" / "app.js").read_text(encoding="utf-8")
+
+    assert 'data-team-id="{{ row.team.id }}"' in modal_html
+    assert "style.css?v=35" in base_html
+    assert "app.js?v=25" in base_html
+    assert "MAX_SERVER_SAFE_BYTES = 3_300_000" in app_js
 
 
 

@@ -28,7 +28,9 @@ from backend.config import (
     DISABLE_DOCS,
     GOOGLE_SITE_VERIFICATION,
     IS_HTTPS,
+    IS_VERCEL,
     MAX_CLIENT_UPLOAD_MB_LABEL,
+    MAX_UPLOAD_MB_LABEL,
     R2_PUBLIC_URL,
     STATIC_DIR,
     SUPABASE_URL,
@@ -68,12 +70,14 @@ from backend.security import (
     get_player_session_data,
     get_session_data,
     hash_password,
+    ip_login_rate_limiter,
     is_valid_player_phone,
     login_rate_limiter,
     normalize_phone,
     normalize_roll_no,
     password_fingerprint,
     pdf_rate_limiter,
+    registration_rate_limiter,
     require_admin,
     require_player,
     slugify,
@@ -198,16 +202,13 @@ def _ensure_db_initialized() -> None:
             enable_rls_on_tables(engine, unprotected)
 
         if not fast_ready:
-            lock_conn = None
-            lock_held = False
             try:
-                if not is_sqlite:
-                    lock_conn = engine.connect().execution_options(isolation_level="AUTOCOMMIT")
-                    lock_conn.execute(text("SET lock_timeout = '5000'"))
-                    lock_conn.execute(text("SELECT pg_advisory_lock(80417200)"))
-                    lock_held = True
-                Base.metadata.create_all(bind=engine)
-                ensure_schema_columns(engine)
+                with engine.begin() as init_conn:
+                    if not is_sqlite:
+                        init_conn.execute(text("SET LOCAL lock_timeout = '5000'"))
+                        init_conn.execute(text("SELECT pg_advisory_xact_lock(80417200)"))
+                    Base.metadata.create_all(bind=init_conn)
+                    ensure_schema_columns(engine, conn=init_conn)
                 with SessionLocal() as db:
                     try:
                         seed_initial_data(db)
@@ -218,20 +219,15 @@ def _ensure_db_initialized() -> None:
             except Exception as exc:
                 _logger.warning("Database initialization encountered an error: %s", exc)
                 raise
-            finally:
-                if lock_conn is not None:
-                    if lock_held:
-                        try:
-                            lock_conn.execute(text("SELECT pg_advisory_unlock(80417200)"))
-                        except Exception as unlock_exc:
-                            _logger.warning("Could not release advisory lock: %s", unlock_exc)
-                    lock_conn.close()
         _db_initialized = True
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    await anyio.to_thread.run_sync(_ensure_db_initialized)
+    try:
+        await anyio.to_thread.run_sync(_ensure_db_initialized)
+    except Exception:
+        _logger.warning("Database initialization deferred at startup; will retry on first request.")
     yield
 
 
@@ -321,61 +317,9 @@ def _render_error_response(request: Request, status_code: int, message: str) -> 
     return _standalone_error_html(status_code, title, message)
 
 
-@app.exception_handler(StarletteHTTPException)
-async def custom_http_exception_handler(request: Request, exc: StarletteHTTPException):
-    detail = str(exc.detail or _ERROR_TITLES.get(exc.status_code, ("", "Request could not be completed."))[1])
-    if exc.status_code == 413:
-        detail = (
-            f"Uploaded file is too large. Please upload a JPG, PNG, or WebP image up to "
-            f"{MAX_CLIENT_UPLOAD_MB_LABEL} MB."
-        )
-    resp = _render_error_response(request, exc.status_code, detail)
-    if exc.headers:
-        for k, v in exc.headers.items():
-            resp.headers.setdefault(k, v)
-    return resp
-
-
-@app.exception_handler(RequestValidationError)
-async def custom_validation_exception_handler(request: Request, exc: RequestValidationError):
-    if _wants_json_error(request):
-        return JSONResponse({"detail": exc.errors()}, status_code=422)
-    fields = []
-    for err in exc.errors()[:4]:
-        loc = " ".join(str(part) for part in err.get("loc", ()) if part not in ("body", "query", "path"))
-        msg = str(err.get("msg", "Invalid value"))
-        fields.append(f"{loc}: {msg}" if loc else msg)
-    summary = "Please check your form details and try again."
-    if fields:
-        summary = f"Some fields need attention — {'; '.join(fields)}."
-    return _render_error_response(request, 422, summary)
-
-
-@app.exception_handler(Exception)
-async def custom_unhandled_exception_handler(request: Request, exc: Exception):
-    _logger.exception("Unhandled error on %s %s", request.method, request.url.path)
-    return _render_error_response(
-        request,
-        500,
-        "Something went wrong while processing your request. The portal is still running safely — please go back and try again.",
-    )
-
-
-@app.middleware("http")
-async def security_headers_middleware(request: Request, call_next):
+def _apply_security_headers(request: Request, response: Response) -> Response:
     path = request.url.path
     is_static = path.startswith("/static/") or path == "/favicon.ico"
-    if not is_static and not _db_initialized:
-        try:
-            await anyio.to_thread.run_sync(_ensure_db_initialized)
-        except Exception:
-            _logger.exception("Database initialization failed during request %s", path)
-            return _standalone_error_html(
-                503,
-                "Temporarily Unavailable",
-                "The portal is reconnecting to its database. Please wait a moment and refresh.",
-            )
-    response: Response = await call_next(request)
     has_session_cookie = bool(
         request.cookies.get(SESSION_COOKIE_NAME) or request.cookies.get(PLAYER_COOKIE_NAME)
     )
@@ -409,6 +353,80 @@ async def security_headers_middleware(request: Request, call_next):
         response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
     response.headers["Content-Security-Policy"] = _CSP_HEADER
     return response
+
+
+@app.exception_handler(StarletteHTTPException)
+async def custom_http_exception_handler(request: Request, exc: StarletteHTTPException):
+    if 300 <= exc.status_code < 400 or exc.status_code in (204, 304):
+        return Response(status_code=exc.status_code, headers=dict(exc.headers or {}))
+    if exc.status_code == 404 and (
+        request.url.path.startswith("/static/") or request.url.path == "/favicon.ico"
+    ):
+        return PlainTextResponse("Not found", status_code=404)
+    detail = str(exc.detail or _ERROR_TITLES.get(exc.status_code, ("", "Request could not be completed."))[1])
+    if exc.status_code == 413:
+        if IS_VERCEL:
+            detail = (
+                f"Uploaded file exceeds the {MAX_UPLOAD_MB_LABEL} MB server limit. "
+                f"Please upload a JPG, PNG, or WebP image (browser auto-optimizes up to {MAX_CLIENT_UPLOAD_MB_LABEL} MB)."
+            )
+        else:
+            detail = (
+                f"Uploaded file is too large. Please upload a JPG, PNG, or WebP image up to "
+                f"{MAX_CLIENT_UPLOAD_MB_LABEL} MB."
+            )
+    resp = _render_error_response(request, exc.status_code, detail)
+    if exc.headers:
+        for k, v in exc.headers.items():
+            resp.headers.setdefault(k, v)
+    return resp
+
+
+@app.exception_handler(RequestValidationError)
+async def custom_validation_exception_handler(request: Request, exc: RequestValidationError):
+    if _wants_json_error(request):
+        return JSONResponse({"detail": exc.errors()}, status_code=422)
+    fields = []
+    for err in exc.errors()[:4]:
+        loc = " ".join(str(part) for part in err.get("loc", ()) if part not in ("body", "query", "path"))
+        msg = str(err.get("msg", "Invalid value"))
+        fields.append(f"{loc}: {msg}" if loc else msg)
+    summary = "Please check your form details and try again."
+    if fields:
+        summary = f"Some fields need attention — {'; '.join(fields)}."
+    return _render_error_response(request, 422, summary)
+
+
+@app.exception_handler(Exception)
+async def custom_unhandled_exception_handler(request: Request, exc: Exception):
+    _logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    resp = _render_error_response(
+        request,
+        500,
+        "Something went wrong while processing your request. The portal is still running safely — please go back and try again.",
+    )
+    return _apply_security_headers(request, resp)
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    path = request.url.path
+    is_static = path.startswith("/static/") or path == "/favicon.ico"
+    if not is_static and not _db_initialized:
+        try:
+            await anyio.to_thread.run_sync(_ensure_db_initialized)
+        except Exception:
+            _logger.exception("Database initialization failed during request %s", path)
+            return _apply_security_headers(
+                request,
+                _standalone_error_html(
+                    503,
+                    "Temporarily Unavailable",
+                    "The portal is reconnecting to its database. Please wait a moment and refresh.",
+                ),
+            )
+    response: Response = await call_next(request)
+    return _apply_security_headers(request, response)
 
 
 @app.api_route("/robots.txt", methods=["GET", "HEAD"], response_class=PlainTextResponse)
@@ -1496,7 +1514,7 @@ async def _handle_player_registration_submit(
     is_multi_route: bool = False,
     has_invalid_slugs: bool = False,
 ) -> HTMLResponse:
-    """Validate, verify ownership, reuse/save photo, and commit 1..3 event registrations."""
+    """Validate, verify ownership, reuse/save photo, and commit 1..8 event registrations."""
     allowed_genders = tuple(
         g
         for g in ("boys", "girls")
@@ -1602,8 +1620,6 @@ async def _handle_player_registration_submit(
                 selectinload(PlayerAccount.registrations).selectinload(PlayerRegistration.event)
             )
         )
-        if not engine.url.drivername.startswith("sqlite"):
-            acc_stmt = acc_stmt.with_for_update()
         account = db.scalars(acc_stmt).first()
         is_owner = current_player is not None and account is not None and current_player.id == account.id
 
@@ -1618,24 +1634,24 @@ async def _handle_player_registration_submit(
                 ip = get_client_ip(request)
                 reg_ip_key = f"reg:{ip}:{clean_roll}"
                 reg_roll_key = f"reg-roll:{clean_roll}"
-                if (
-                    login_rate_limiter.is_limited(reg_ip_key)
-                    or account_login_rate_limiter.is_limited(reg_roll_key)
-                ):
+                if not login_rate_limiter.check_and_record(reg_ip_key):
                     error_status = 429
                     error_msg = "Too many verification attempts. Please wait a few minutes."
-                elif not hmac.compare_digest(clean_phone, normalize_phone(account.phone)):
-                    ip_ok = login_rate_limiter.check_and_record(reg_ip_key)
-                    roll_ok = account_login_rate_limiter.check_and_record(reg_roll_key)
-                    if not ip_ok or not roll_ok:
-                        error_status = 429
-                        error_msg = "Too many verification attempts. Please wait a few minutes."
-                    else:
-                        error_status = 403
-                        error_msg = (
-                            f"Roll Number {clean_roll} is already registered. Enter the exact mobile number "
-                            "registered with this Roll Number, or sign in at Player Login first."
-                        )
+                elif not account_login_rate_limiter.check_and_record(reg_roll_key):
+                    login_rate_limiter.release_one(reg_ip_key)
+                    error_status = 429
+                    error_msg = "Too many verification attempts. Please wait a few minutes."
+                elif not hmac.compare_digest(
+                    clean_phone.encode("utf-8"), normalize_phone(account.phone).encode("utf-8")
+                ):
+                    error_status = 403
+                    error_msg = (
+                        f"Roll Number {clean_roll} is already registered. Enter the exact mobile number "
+                        "registered with this Roll Number, or sign in at Player Login first."
+                    )
+                else:
+                    login_rate_limiter.reset(reg_ip_key)
+                    account_login_rate_limiter.reset(reg_roll_key)
 
     if not error_msg and account and account.registrations and account.gender != clean_gender:
         error_msg = (
@@ -1730,11 +1746,67 @@ async def _handle_player_registration_submit(
         return _render_error(error_msg, error_status)
 
     needs_phone_hash = (not account) or (not account.password_hash)
-    hashed_phone = (
-        await anyio.to_thread.run_sync(hash_password, clean_phone) if needs_phone_hash else ""
-    )
-
+    hashed_phone = ""
     try:
+        if needs_phone_hash:
+            hashed_phone = await anyio.to_thread.run_sync(hash_password, clean_phone)
+
+        acc_write_stmt = (
+            select(PlayerAccount)
+            .where(PlayerAccount.roll_no == clean_roll)
+            .options(
+                selectinload(PlayerAccount.registrations).selectinload(PlayerRegistration.event)
+            )
+            .execution_options(populate_existing=True)
+        )
+        if not engine.url.drivername.startswith("sqlite"):
+            acc_write_stmt = acc_write_stmt.with_for_update()
+        account = db.scalars(acc_write_stmt).first()
+        is_owner = current_player is not None and account is not None and current_player.id == account.id
+
+        recheck_error = ""
+        recheck_status = 400
+        if account and account.registrations and not is_owner:
+            if account.password_is_custom:
+                recheck_status = 403
+                recheck_error = (
+                    f"Roll Number {clean_roll} already has a custom password set. "
+                    "Please sign in at Player Login before registering for another event."
+                )
+            elif not hmac.compare_digest(
+                clean_phone.encode("utf-8"), normalize_phone(account.phone).encode("utf-8")
+            ):
+                recheck_status = 403
+                recheck_error = (
+                    f"Roll Number {clean_roll} is already registered. Enter the exact mobile number "
+                    "registered with this Roll Number, or sign in at Player Login first."
+                )
+        if not recheck_error and account and account.registrations and account.gender != clean_gender:
+            recheck_error = (
+                f"Roll Number {clean_roll} is already registered under the {account.gender.title()} division. "
+                "Use the same Boys/Girls category for additional events."
+            )
+        if not recheck_error and account:
+            target_id_set = {ev.id for ev in target_events}
+            dup_reg = next((r for r in account.registrations if r.event_id in target_id_set), None)
+            if dup_reg:
+                dup_name = dup_reg.event.name if dup_reg.event else "one of the selected events"
+                recheck_error = f"Roll Number {clean_roll} is already registered for {dup_name}."
+            elif len(account.registrations) + len(target_events) > MAX_EVENTS_PER_PLAYER:
+                recheck_error = (
+                    f"Maximum {MAX_EVENTS_PER_PLAYER} events allowed per student. "
+                    f"Roll Number {clean_roll} already has {len(account.registrations)} registered event(s) "
+                    f"and you selected {len(target_events)} more."
+                )
+        if not recheck_error and account and not account.password_hash and not hashed_phone:
+            recheck_status = 409
+            recheck_error = "Could not complete registration due to a conflicting update. Please try again."
+        if recheck_error:
+            db.rollback()
+            if uploaded_new_photo and photo_url:
+                await anyio.to_thread.run_sync(delete_stored_image, photo_url)
+            return _render_error(recheck_error, recheck_status)
+
         if not account:
             account = PlayerAccount(
                 roll_no=clean_roll,
@@ -1790,7 +1862,7 @@ async def _handle_player_registration_submit(
         if total_regs_now > MAX_EVENTS_PER_PLAYER:
             db.rollback()
             if uploaded_new_photo and photo_url:
-                delete_stored_image(photo_url)
+                await anyio.to_thread.run_sync(delete_stored_image, photo_url)
             return _render_error(
                 f"Maximum {MAX_EVENTS_PER_PLAYER} events allowed per student.",
                 400,
@@ -1799,20 +1871,29 @@ async def _handle_player_registration_submit(
     except IntegrityError:
         db.rollback()
         if uploaded_new_photo and photo_url:
-            delete_stored_image(photo_url)
-        dup_label = (
-            target_events[0].name
-            if len(target_events) == 1
-            else "one of the selected events"
-        )
+            await anyio.to_thread.run_sync(delete_stored_image, photo_url)
+        existing_dup = db.scalars(
+            select(PlayerRegistration)
+            .where(
+                PlayerRegistration.event_id.in_([ev.id for ev in target_events]),
+                PlayerRegistration.roll_no == clean_roll,
+            )
+            .options(selectinload(PlayerRegistration.event))
+        ).first()
+        if existing_dup:
+            dup_label = existing_dup.event.name if existing_dup.event else "one of the selected events"
+            return _render_error(
+                f"Roll Number {clean_roll} is already registered for {dup_label}.",
+                400,
+            )
         return _render_error(
-            f"Roll Number {clean_roll} is already registered for {dup_label}.",
-            400,
+            "Could not complete registration due to a conflicting update. Please try again.",
+            409,
         )
     except Exception:
         db.rollback()
         if uploaded_new_photo and photo_url:
-            delete_stored_image(photo_url)
+            await anyio.to_thread.run_sync(delete_stored_image, photo_url)
         raise
 
     account_all_regs = _get_account_registrations(db, account.id)
@@ -1845,6 +1926,11 @@ async def player_register_multi_submit(
     admin: AdminUser | None = Depends(get_current_admin),
     current_player: PlayerAccount | None = Depends(get_current_player),
 ):
+    if current_player is None and not registration_rate_limiter.check_and_record(get_client_ip(request)):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many registration attempts. Please wait a few minutes.",
+        )
     form = await request.form()
     if current_player is not None:
         raw_csrf = form.get("csrf_token")
@@ -1919,6 +2005,11 @@ async def player_register_submit(
     admin: AdminUser | None = Depends(get_current_admin),
     current_player: PlayerAccount | None = Depends(get_current_player),
 ):
+    if current_player is None and not registration_rate_limiter.check_and_record(get_client_ip(request)):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many registration attempts. Please wait a few minutes.",
+        )
     if current_player is not None:
         effective_csrf = csrf_token.strip() or request.headers.get("x-csrf-token", "")
         if not verify_csrf(get_player_session_data(request), effective_csrf):
@@ -1969,8 +2060,11 @@ async def player_login_submit(
     clean_roll = normalize_roll_no(roll_no)[:40]
     ip = get_client_ip(request)
     ip_roll_key = f"{ip}:player:{clean_roll}"
-    acct_key = f"{ip}:player-acct:{clean_roll}"
-    if login_rate_limiter.is_limited(ip_roll_key) or account_login_rate_limiter.is_limited(acct_key):
+    rate_limited = not login_rate_limiter.check_and_record(ip_roll_key)
+    if not rate_limited and not ip_login_rate_limiter.check_and_record(ip):
+        login_rate_limiter.release_one(ip_roll_key)
+        rate_limited = True
+    if rate_limited:
         ctx = _base_context(request, db, admin, player=None, show_bg_video=True)
         ctx.update(
             {
@@ -1984,8 +2078,6 @@ async def player_login_submit(
     account = db.scalars(select(PlayerAccount).where(PlayerAccount.roll_no == clean_roll)).first()
     if not account or not account.password_hash:
         await anyio.to_thread.run_sync(verify_dummy_password, password)
-        login_rate_limiter.check_and_record(ip_roll_key)
-        account_login_rate_limiter.check_and_record(acct_key)
         ctx = _base_context(request, db, admin, player=None, show_bg_video=True)
         ctx.update(
             {
@@ -1998,8 +2090,6 @@ async def player_login_submit(
 
     is_valid = await anyio.to_thread.run_sync(_verify_player_password, account, password)
     if not is_valid:
-        login_rate_limiter.check_and_record(ip_roll_key)
-        account_login_rate_limiter.check_and_record(acct_key)
         ctx = _base_context(request, db, admin, player=None, show_bg_video=True)
         ctx.update(
             {
@@ -2011,7 +2101,7 @@ async def player_login_submit(
         return templates.TemplateResponse(request, "player_login.html", ctx, status_code=401)
 
     login_rate_limiter.reset(ip_roll_key)
-    account_login_rate_limiter.reset(acct_key)
+    ip_login_rate_limiter.release_one(ip)
     csrf = generate_csrf_token()
     token = create_player_session_token(
         account.id,
@@ -2081,16 +2171,21 @@ async def player_change_password(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid CSRF token.")
     ip = get_client_ip(request)
     pw_limit_key = f"{ip}:pwchange:{player.id}"
-    if login_rate_limiter.is_limited(pw_limit_key):
+    if not login_rate_limiter.check_and_record(pw_limit_key):
         return RedirectResponse(
             url=f"/player/dashboard?error={quote_plus('Too many password change attempts. Please wait a few minutes.')}",
             status_code=303,
         )
     cur_ok = await anyio.to_thread.run_sync(_verify_player_password, player, current_password)
     if not cur_ok:
-        login_rate_limiter.check_and_record(pw_limit_key)
         return RedirectResponse(
             url="/player/dashboard?error=Current+password+did+not+match",
+            status_code=303,
+        )
+    login_rate_limiter.reset(pw_limit_key)
+    if not new_password.strip() or new_password != new_password.strip():
+        return RedirectResponse(
+            url=f"/player/dashboard?error={quote_plus('New password cannot be blank or start/end with spaces')}",
             status_code=303,
         )
     if len(new_password) < 8 or len(new_password) > MAX_PASSWORD_CHARS:
@@ -2110,7 +2205,6 @@ async def player_change_password(
             url=f"/player/dashboard?error={quote_plus('New password cannot be the same as your registered phone number')}",
             status_code=303,
         )
-    login_rate_limiter.reset(pw_limit_key)
     player.password_hash = await anyio.to_thread.run_sync(hash_password, new_password)
     player.issued_password = ""
     player.password_is_custom = True
@@ -2180,34 +2274,33 @@ async def admin_login_submit(
     password: Annotated[str, Form()],
     db: Session = Depends(get_db),
 ):
-    clean_user = username.strip().lower()
+    clean_user = username.strip().lower()[:80]
     ip = get_client_ip(request)
     ip_user_key = f"{ip}:admin:{clean_user}"
-    acct_key = f"{ip}:admin-acct:{clean_user}"
-    if login_rate_limiter.is_limited(ip_user_key) or account_login_rate_limiter.is_limited(acct_key):
+    rate_limited = not login_rate_limiter.check_and_record(ip_user_key)
+    if not rate_limited and not ip_login_rate_limiter.check_and_record(ip):
+        login_rate_limiter.release_one(ip_user_key)
+        rate_limited = True
+    if rate_limited:
         ctx = _base_context(request, db, None, show_bg_video=True)
         ctx.update({"error": "Too many login attempts. Try again in 5 minutes.", "active_slug": "admin"})
         return templates.TemplateResponse(request, "admin_login.html", ctx, status_code=429)
 
-    user = db.scalars(select(AdminUser).where(AdminUser.username == username.strip())).first()
+    user = db.scalars(select(AdminUser).where(AdminUser.username == username.strip()[:80])).first()
     if not user:
         await anyio.to_thread.run_sync(verify_dummy_password, password)
-        login_rate_limiter.check_and_record(ip_user_key)
-        account_login_rate_limiter.check_and_record(acct_key)
         ctx = _base_context(request, db, None, show_bg_video=True)
         ctx.update({"error": "Invalid username or password.", "active_slug": "admin"})
         return templates.TemplateResponse(request, "admin_login.html", ctx, status_code=401)
 
     pw_ok = await anyio.to_thread.run_sync(verify_password, user.password_hash, password)
     if not pw_ok:
-        login_rate_limiter.check_and_record(ip_user_key)
-        account_login_rate_limiter.check_and_record(acct_key)
         ctx = _base_context(request, db, None, show_bg_video=True)
         ctx.update({"error": "Invalid username or password.", "active_slug": "admin"})
         return templates.TemplateResponse(request, "admin_login.html", ctx, status_code=401)
 
     login_rate_limiter.reset(ip_user_key)
-    account_login_rate_limiter.reset(acct_key)
+    ip_login_rate_limiter.release_one(ip)
     csrf = generate_csrf_token()
     token = create_session_token(
         user.id,
@@ -2452,14 +2545,25 @@ def admin_dashboard(
     return templates.TemplateResponse(request, "admin.html", ctx)
 
 
+MAX_AI_REQUEST_BYTES = 32_768
+
+
 @app.post("/admin/tabs/ai-enhance")
 async def admin_ai_enhance_tab_content(
     request: Request,
     admin: AdminUser = Depends(require_admin),
 ):
+    content_length = request.headers.get("content-length", "").strip()
+    if content_length.isascii() and content_length.isdigit() and int(content_length) > MAX_AI_REQUEST_BYTES:
+        return JSONResponse({"detail": "AI enhance request body is too large."}, status_code=413)
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > MAX_AI_REQUEST_BYTES:
+            return JSONResponse({"detail": "AI enhance request body is too large."}, status_code=413)
     try:
-        payload = await request.json()
-    except Exception:
+        payload = json.loads(buf) if buf else {}
+    except (ValueError, UnicodeDecodeError):
         payload = {}
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid JSON payload.")
@@ -2597,7 +2701,7 @@ async def admin_create_slide(
         db.commit()
     except Exception:
         db.rollback()
-        delete_stored_image(stored_path)
+        await anyio.to_thread.run_sync(delete_stored_image, stored_path)
         raise
     return RedirectResponse(url="/admin?section=slides&msg=Slide+uploaded", status_code=303)
 
@@ -2638,10 +2742,10 @@ async def admin_update_slide(
     except Exception:
         db.rollback()
         if new_path:
-            delete_stored_image(new_path)
+            await anyio.to_thread.run_sync(delete_stored_image, new_path)
         raise
     if old_path and new_path:
-        delete_stored_image(old_path)
+        await anyio.to_thread.run_sync(delete_stored_image, old_path)
     return RedirectResponse(url="/admin?section=slides&msg=Slide+updated", status_code=303)
 
 
@@ -2840,32 +2944,42 @@ def _apply_team_squad_selection(
     if vcap_pid:
         requested_ids.add(vcap_pid)
 
+    affected_teams: dict[int, Team] = {team.id: team}
     if remove_unselected:
         for current in list(team.players):
             if current.id not in requested_ids:
-                set_player_team_role(db, current, None)
+                set_player_team_role(db, current, None, sync_leadership=False)
 
     issued_rolls: list[str] = []
     if requested_ids:
         eligible_gender = division_gender(team.division)
         eligible = db.scalars(
-            select(PlayerRegistration).where(
+            select(PlayerRegistration)
+            .where(
                 PlayerRegistration.event_id == team.event_id,
                 PlayerRegistration.gender == eligible_gender,
                 PlayerRegistration.id.in_(requested_ids),
             )
+            .options(
+                selectinload(PlayerRegistration.account),
+                selectinload(PlayerRegistration.team),
+            )
         ).all()
         for reg in eligible:
+            if reg.team is not None:
+                affected_teams[reg.team.id] = reg.team
             role = (
                 "captain"
                 if reg.id == cap_pid
                 else ("vice_captain" if reg.id == vcap_pid else "player")
             )
-            new_pw = set_player_team_role(db, reg, team, desired_role=role)
+            new_pw = set_player_team_role(
+                db, reg, team, desired_role=role, sync_leadership=False
+            )
             if new_pw:
                 issued_rolls.append(reg.roll_no)
-    else:
-        sync_team_leadership(db, team)
+    for aff_team in affected_teams.values():
+        sync_team_leadership(db, aff_team)
     return issued_rolls
 
 
@@ -2881,7 +2995,14 @@ def admin_update_team_squad(
     admin: AdminUser = Depends(require_admin),
 ):
     _assert_csrf(request, csrf_token)
-    team = db.get(Team, team_id)
+    team = db.scalars(
+        select(Team)
+        .where(Team.id == team_id)
+        .options(
+            selectinload(Team.players).selectinload(PlayerRegistration.account),
+            selectinload(Team.players).selectinload(PlayerRegistration.team),
+        )
+    ).first()
     if not team:
         raise HTTPException(status_code=404, detail="Team not found.")
     issued_rolls = _apply_team_squad_selection(
@@ -2908,6 +3029,49 @@ def admin_update_team_squad(
     )
 
 
+MAX_TEAM_DETAILS_CHARS = 2000
+MAX_EXTRA_JSON_CHARS = 8000
+MAX_EXTRA_JSON_KEYS = 30
+MAX_EXTRA_JSON_VALUE_CHARS = 500
+
+
+def _sanitize_extra_json(raw: str) -> dict:
+    text_val = (raw or "").strip()
+    if not text_val:
+        return {}
+    if len(text_val) > MAX_EXTRA_JSON_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Additional metrics JSON must be {MAX_EXTRA_JSON_CHARS} characters or fewer.",
+        )
+    try:
+        parsed = json.loads(text_val)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    if len(parsed) > MAX_EXTRA_JSON_KEYS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Additional metrics JSON supports at most {MAX_EXTRA_JSON_KEYS} keys.",
+        )
+    clean: dict[str, str | int | float | bool | None] = {}
+    for k, v in parsed.items():
+        key_str = str(k).strip()[:80]
+        if not key_str:
+            continue
+        if isinstance(v, (int, float, bool)) or v is None:
+            clean[key_str] = v
+        else:
+            clean[key_str] = str(v)[:MAX_EXTRA_JSON_VALUE_CHARS]
+    if len(json.dumps(clean)) > MAX_EXTRA_JSON_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Additional metrics JSON must be {MAX_EXTRA_JSON_CHARS} characters or fewer.",
+        )
+    return clean
+
+
 @app.post("/admin/events/{event_id}/teams/create")
 async def admin_create_team(
     event_id: int,
@@ -2927,10 +3091,7 @@ async def admin_create_team(
     admin: AdminUser = Depends(require_admin),
 ):
     _assert_csrf(request, csrf_token)
-    ev_stmt = select(Event).where(Event.id == event_id)
-    if not engine.url.drivername.startswith("sqlite"):
-        ev_stmt = ev_stmt.with_for_update()
-    event = db.scalars(ev_stmt).first()
+    event = db.get(Event, event_id)
     if not event:
         raise HTTPException(status_code=404, detail="Event not found.")
     clean_name = name.strip()[:100]
@@ -2939,6 +3100,7 @@ async def admin_create_team(
     if division and not event_supports_gender(event.slug, division_gender(division)):
         raise HTTPException(status_code=400, detail=f"{event.name} does not support {division_label(division)} division.")
     clean_div = normalize_bracket_division(division or None, event.slug)
+    replace_id = _parse_pos_int(replace_team_id)
     div_team_count = int(
         db.scalar(
             select(func.count(Team.id)).where(Team.event_id == event.id, Team.division == clean_div)
@@ -2946,11 +3108,9 @@ async def admin_create_team(
         or 0
     )
 
-    old_team: Team | None = None
     if div_team_count >= 8:
-        replace_id = _parse_pos_int(replace_team_id)
-        old_team = db.get(Team, replace_id) if replace_id is not None else None
-        if not old_team or old_team.event_id != event.id or old_team.division != clean_div:
+        candidate = db.get(Team, replace_id) if replace_id is not None else None
+        if not candidate or candidate.event_id != event.id or candidate.division != clean_div:
             raise HTTPException(status_code=400, detail=f"Maximum 8 teams allowed per event {clean_div} division.")
 
     photos: list[str] = []
@@ -2959,11 +3119,29 @@ async def admin_create_team(
 
     old_images: list[str] = []
     try:
+        ev_stmt = select(Event).where(Event.id == event_id)
+        if not engine.url.drivername.startswith("sqlite"):
+            ev_stmt = ev_stmt.with_for_update()
+        event = db.scalars(ev_stmt).first()
+        if not event:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        div_team_count = int(
+            db.scalar(
+                select(func.count(Team.id)).where(Team.event_id == event.id, Team.division == clean_div)
+            )
+            or 0
+        )
+        old_team: Team | None = None
+        if div_team_count >= 8:
+            old_team = db.get(Team, replace_id) if replace_id is not None else None
+            if not old_team or old_team.event_id != event.id or old_team.division != clean_div:
+                raise HTTPException(status_code=400, detail=f"Maximum 8 teams allowed per event {clean_div} division.")
         if old_team is not None:
             old_images = [p for p in [old_team.logo_url, *_parse_photos(old_team)] if p]
             for player_reg in list(old_team.players):
                 player_reg.team_id = None
                 player_reg.team_role = "player"
+            db.flush()
             db.delete(old_team)
             db.flush()
             sync_bracket_advancement(db, event.id, division=clean_div)
@@ -2974,7 +3152,7 @@ async def admin_create_team(
             name=clean_name,
             captain=captain.strip()[:100],
             vice_captain=vice_captain.strip()[:100],
-            details=details.strip(),
+            details=details.strip()[:MAX_TEAM_DETAILS_CHARS],
             photos_json=json.dumps(photos),
         )
         db.add(team)
@@ -2993,11 +3171,11 @@ async def admin_create_team(
     except Exception:
         db.rollback()
         for uploaded in photos:
-            delete_stored_image(uploaded)
+            await anyio.to_thread.run_sync(delete_stored_image, uploaded)
         raise
 
     for old_img in old_images:
-        delete_stored_image(old_img)
+        await anyio.to_thread.run_sync(delete_stored_image, old_img)
 
     notice = f"{division_label(clean_div)} team '{team.name}' created for {event.name}."
     if issued_rolls:
@@ -3036,6 +3214,19 @@ async def admin_update_team(
     if not team:
         raise HTTPException(status_code=404, detail="Team not found.")
 
+    if use_plain_extra.strip() == "1":
+        parsed_extra = _parse_extra(team.stats)
+        if top_performer.strip():
+            parsed_extra["Top Performer"] = top_performer.strip()[:120]
+        else:
+            parsed_extra.pop("Top Performer", None)
+        if extra_note.strip():
+            parsed_extra["Highlight"] = extra_note.strip()[:160]
+        else:
+            parsed_extra.pop("Highlight", None)
+    else:
+        parsed_extra = _sanitize_extra_json(extra_json)
+
     old_logo_to_delete = ""
     new_logo_path = ""
     new_photo_path = ""
@@ -3054,32 +3245,14 @@ async def admin_update_team(
             uploaded_paths.append(new_photo_path)
         except Exception:
             for up in uploaded_paths:
-                delete_stored_image(up)
+                await anyio.to_thread.run_sync(delete_stored_image, up)
             raise
-
-    if use_plain_extra.strip() == "1":
-        parsed_extra = _parse_extra(team.stats)
-        if top_performer.strip():
-            parsed_extra["Top Performer"] = top_performer.strip()[:120]
-        else:
-            parsed_extra.pop("Top Performer", None)
-        if extra_note.strip():
-            parsed_extra["Highlight"] = extra_note.strip()[:160]
-        else:
-            parsed_extra.pop("Highlight", None)
-    else:
-        try:
-            parsed_extra = json.loads(extra_json.strip() or "{}")
-            if not isinstance(parsed_extra, dict):
-                parsed_extra = {}
-        except json.JSONDecodeError:
-            parsed_extra = {}
 
     try:
         team.name = name.strip()[:100] or team.name
         team.captain = captain.strip()[:100]
         team.vice_captain = vice_captain.strip()[:100]
-        team.details = details.strip()
+        team.details = details.strip()[:MAX_TEAM_DETAILS_CHARS]
 
         if remove_logo.strip().lower() == "true":
             team.logo_url = ""
@@ -3102,11 +3275,11 @@ async def admin_update_team(
     except Exception:
         db.rollback()
         for up in uploaded_paths:
-            delete_stored_image(up)
+            await anyio.to_thread.run_sync(delete_stored_image, up)
         raise
 
     if old_logo_to_delete:
-        delete_stored_image(old_logo_to_delete)
+        await anyio.to_thread.run_sync(delete_stored_image, old_logo_to_delete)
     return RedirectResponse(
         url=f"/admin?section=events&event_id={team.event_id}&division={team.division}&msg=Team+updated",
         status_code=303,
@@ -3131,6 +3304,7 @@ def admin_delete_team(
     for player_reg in list(team.players):
         player_reg.team_id = None
         player_reg.team_role = "player"
+    db.flush()
     db.delete(team)
     db.flush()
     sync_bracket_advancement(db, event_id, division=team_div)

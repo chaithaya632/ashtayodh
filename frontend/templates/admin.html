@@ -936,7 +936,7 @@
     </div>
     <div class="form-field">
       <label for="new_slide_image">Image File</label>
-      <input id="new_slide_image" name="image" type="file" accept=".jpg,.jpeg,.png,.webp" class="form-control" required />
+      <input id="new_slide_image" name="image" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="form-control" required />
     </div>
     <div><button type="submit" class="btn btn-gold">Upload Slide</button></div>
   </form>
@@ -974,7 +974,7 @@
           </select>
         </td>
         <td>
-          <input id="slide-{{ s.id }}-image" name="image" type="file" accept=".jpg,.jpeg,.png,.webp" class="form-control" form="slide-form-{{ s.id }}" aria-label="Replace image for slide {{ s.id }}" />
+          <input id="slide-{{ s.id }}-image" name="image" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="form-control" form="slide-form-{{ s.id }}" aria-label="Replace image for slide {{ s.id }}" />
         </td>
         <td>
           <div style="display:flex; gap:6px;">

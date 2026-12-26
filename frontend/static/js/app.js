@@ -385,10 +385,29 @@ document.addEventListener("DOMContentLoaded", () => {
   const playerPhotoPreviewImg = document.getElementById("playerPhotoPreviewImg");
   // 2c. Global 7 MB Image Validator & Client-Side Auto-Compression (prevents Vercel 413 screens)
   const MAX_USER_IMAGE_BYTES = 7 * 1024 * 1024;
-  const MAX_SERVER_SAFE_BYTES = 3.4 * 1024 * 1024;
+  const MAX_SERVER_SAFE_BYTES = 3_300_000;
+  const MAX_COMBINED_UPLOAD_BYTES = 3_400_000;
   const COMPRESS_TRIGGER_BYTES = 1.2 * 1024 * 1024;
-  const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+  const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/webp"]);
+  const ALLOWED_IMAGE_EXT_RE = /\.(jpe?g|png|webp)$/i;
+  const TRANSPARENT_IMAGE_EXT_RE = /\.(png|webp)$/i;
   const fileCompressPromises = new WeakMap();
+  const fileSelectionGen = new WeakMap();
+  const processedFiles = new WeakSet();
+
+  const isAllowedImageFile = (file) =>
+    ALLOWED_IMAGE_TYPES.has(file.type) || (!file.type && ALLOWED_IMAGE_EXT_RE.test(file.name || ""));
+
+  const prefersTransparency = (file) =>
+    file.type === "image/png" ||
+    file.type === "image/webp" ||
+    (!file.type && TRANSPARENT_IMAGE_EXT_RE.test(file.name || ""));
+
+  const nextFileSelectionGen = (input) => {
+    const next = (fileSelectionGen.get(input) || 0) + 1;
+    fileSelectionGen.set(input, next);
+    return next;
+  };
 
   const getOrCreateFileErrorEl = (input) => {
     if (input === playerPhotoInput) {
@@ -426,6 +445,7 @@ document.addEventListener("DOMContentLoaded", () => {
       });
       const srcW = img.naturalWidth || img.width;
       const srcH = img.naturalHeight || img.height;
+      if (srcW <= 0 || srcH <= 0) throw new Error("Invalid image dimensions.");
       const scale = Math.min(1, maxEdge / Math.max(srcW, srcH, 1));
       const dstW = Math.max(1, Math.round(srcW * scale));
       const dstH = Math.max(1, Math.round(srcH * scale));
@@ -434,15 +454,35 @@ document.addEventListener("DOMContentLoaded", () => {
       canvas.height = dstH;
       const ctx = canvas.getContext("2d");
       if (!ctx) return file;
+
+      const baseName = (file.name || "image").replace(/\.[^.]+$/, "") || "image";
+      const toBlob = (mime, quality) =>
+        new Promise((resolve) => canvas.toBlob((b) => resolve(b), mime, quality));
+
+      if (prefersTransparency(file)) {
+        ctx.drawImage(img, 0, 0, dstW, dstH);
+        let webpWithinBudget = false;
+        for (const quality of [0.85, 0.74, 0.62, 0.5]) {
+          const blob = await toBlob("image/webp", quality);
+          if (!blob) break;
+          if (blob.size <= MAX_SERVER_SAFE_BYTES) {
+            webpWithinBudget = true;
+            if (blob.size < file.size) {
+              return new File([blob], `${baseName}.webp`, {
+                type: "image/webp",
+                lastModified: Date.now(),
+              });
+            }
+          }
+        }
+        if (webpWithinBudget) return file;
+      }
+
       ctx.fillStyle = "#FFFFFF";
       ctx.fillRect(0, 0, dstW, dstH);
       ctx.drawImage(img, 0, 0, dstW, dstH);
-
-      const baseName = (file.name || "image").replace(/\.[^.]+$/, "") || "image";
       for (const quality of [0.85, 0.74, 0.62, 0.5]) {
-        const blob = await new Promise((resolve) =>
-          canvas.toBlob((b) => resolve(b), "image/jpeg", quality)
-        );
+        const blob = await toBlob("image/jpeg", quality);
         if (blob && blob.size <= MAX_SERVER_SAFE_BYTES) {
           return new File([blob], `${baseName}.jpg`, {
             type: "image/jpeg",
@@ -497,14 +537,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.addEventListener("pagehide", () => clearPlayerPhotoPreview());
 
-  const processFileInput = async (input) => {
+  const processFileInput = async (input, expectedGen = undefined) => {
+    const myGen = expectedGen !== undefined ? expectedGen : nextFileSelectionGen(input);
     const file = input.files && input.files[0];
     if (!file) {
       setFileError(input, "");
       if (input === playerPhotoInput) clearPlayerPhotoPreview();
       return true;
     }
-    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+    const isStale = () =>
+      fileSelectionGen.get(input) !== myGen || (input.files && input.files[0]) !== file;
+
+    if (!isAllowedImageFile(file)) {
       input.value = "";
       if (input === playerPhotoInput) clearPlayerPhotoPreview();
       setFileError(input, "Please select a JPG, PNG, or WebP image file.");
@@ -521,14 +565,17 @@ document.addEventListener("DOMContentLoaded", () => {
     setFileError(input, "");
     const isSmallAsset = input.name === "photo" || input.name === "logo" || input === playerPhotoInput;
     let finalFile = file;
+    let decodeFailed = false;
     if (file.size > COMPRESS_TRIGGER_BYTES) {
       try {
         const compressed = await compressImageFile(file, isSmallAsset);
+        if (isStale()) return true;
         if (compressed.size < file.size && replaceInputFile(input, compressed)) {
           finalFile = compressed;
         }
       } catch {
-        // Keep original file if browser canvas decode fails; size check below guards Vercel 413
+        if (isStale()) return true;
+        decodeFailed = true;
       }
     }
     if (finalFile.size > MAX_SERVER_SAFE_BYTES) {
@@ -537,10 +584,13 @@ document.addEventListener("DOMContentLoaded", () => {
       if (input === playerPhotoInput) clearPlayerPhotoPreview();
       setFileError(
         input,
-        `Image remained ${mb} MB after optimization. Please choose a smaller JPG, PNG, or WebP image.`
+        decodeFailed
+          ? `Could not read or optimize this image (${mb} MB). The file may be corrupted or unsupported — please choose a valid JPG, PNG, or WebP image.`
+          : `Image remained ${mb} MB after optimization. Please choose a smaller JPG, PNG, or WebP image.`
       );
       return false;
     }
+    processedFiles.add(finalFile);
     if (input === playerPhotoInput) showPlayerPhotoPreview(finalFile);
     return true;
   };
@@ -550,7 +600,12 @@ document.addEventListener("DOMContentLoaded", () => {
   );
   allFileInputs.forEach((input) => {
     input.addEventListener("change", () => {
-      const p = processFileInput(input);
+      const gen = nextFileSelectionGen(input);
+      const p = processFileInput(input, gen).finally(() => {
+        if (fileCompressPromises.get(input) === p) {
+          fileCompressPromises.delete(input);
+        }
+      });
       fileCompressPromises.set(input, p);
     });
   });
@@ -562,46 +617,107 @@ document.addEventListener("DOMContentLoaded", () => {
     const inputs = allFileInputs.filter((inp) => inp.form === form && inp.files && inp.files.length > 0);
     if (inputs.length === 0) return;
 
+    const getTotalSelectedBytes = () =>
+      inputs.reduce(
+        (sum, inp) => sum + Array.from(inp.files || []).reduce((s, f) => s + f.size, 0),
+        0
+      );
+
     const needsWait = inputs.some((inp) => {
+      if (fileCompressPromises.has(inp)) return true;
       const f = inp.files && inp.files[0];
-      return f && (f.size > COMPRESS_TRIGGER_BYTES || f.size > MAX_USER_IMAGE_BYTES || !ALLOWED_IMAGE_TYPES.has(f.type));
+      if (!f) return false;
+      if (!isAllowedImageFile(f) || f.size > MAX_USER_IMAGE_BYTES || f.size > MAX_SERVER_SAFE_BYTES) return true;
+      return f.size > COMPRESS_TRIGGER_BYTES && !processedFiles.has(f);
     });
-    if (!needsWait && inputs.every((inp) => !fileCompressPromises.has(inp))) return;
+    const totalBefore = getTotalSelectedBytes();
+    if (!needsWait && totalBefore <= MAX_COMBINED_UPLOAD_BYTES) return;
 
     event.preventDefault();
-    const submitBtn = form.querySelector('button[type="submit"], input[type="submit"]');
-    const oldText = submitBtn instanceof HTMLButtonElement ? submitBtn.textContent : "";
-    if (submitBtn instanceof HTMLButtonElement) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = "Optimizing image…";
-    }
-    let allOk = true;
-    let firstBad = null;
-    for (const inp of inputs) {
-      const prev = fileCompressPromises.get(inp);
-      const ok = prev ? await prev : await processFileInput(inp);
-      if (!ok && allOk) {
-        allOk = false;
-        firstBad = inp;
-      }
-    }
-    if (submitBtn instanceof HTMLButtonElement) {
+    if (form.dataset.uploadCompressing === "true") return;
+    form.dataset.uploadCompressing = "true";
+
+    const submitter =
+      event.submitter instanceof HTMLButtonElement || event.submitter instanceof HTMLInputElement
+        ? event.submitter
+        : null;
+    const submitBtn =
+      submitter ||
+      form.querySelector('button[type="submit"], input[type="submit"]') ||
+      (form.id
+        ? document.querySelector(
+            `button[type="submit"][form="${cssEscape(form.id)}"], input[type="submit"][form="${cssEscape(form.id)}"]`
+          )
+        : null);
+    const isInputBtn = submitBtn instanceof HTMLInputElement;
+    const oldLabel = submitBtn instanceof HTMLButtonElement ? submitBtn.textContent : isInputBtn ? submitBtn.value : "";
+    let btnRestored = false;
+    const restoreSubmitBtn = () => {
+      if (btnRestored || !needsWait || !(submitBtn instanceof HTMLButtonElement || isInputBtn)) return;
+      btnRestored = true;
       submitBtn.disabled = false;
-      submitBtn.textContent = oldText;
+      if (isInputBtn) submitBtn.value = oldLabel;
+      else submitBtn.textContent = oldLabel;
+    };
+
+    try {
+      if (needsWait && (submitBtn instanceof HTMLButtonElement || isInputBtn)) {
+        submitBtn.disabled = true;
+        if (isInputBtn) submitBtn.value = "Optimizing image…";
+        else submitBtn.textContent = "Optimizing image…";
+      }
+
+      let allOk = true;
+      let firstBad = null;
+      for (const inp of inputs) {
+        const prev = fileCompressPromises.get(inp);
+        const f = inp.files && inp.files[0];
+        let ok = true;
+        if (prev) {
+          ok = await prev;
+        } else if (f && (!processedFiles.has(f) || !isAllowedImageFile(f) || f.size > MAX_SERVER_SAFE_BYTES)) {
+          ok = await processFileInput(inp);
+        }
+        if (!ok && allOk) {
+          allOk = false;
+          firstBad = inp;
+        }
+      }
+
+      if (!allOk) {
+        restoreSubmitBtn();
+        if (firstBad) firstBad.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "center" });
+        return;
+      }
+
+      const finalTotalBytes = getTotalSelectedBytes();
+      if (finalTotalBytes > MAX_COMBINED_UPLOAD_BYTES) {
+        restoreSubmitBtn();
+        const lastInput = inputs[inputs.length - 1];
+        const totalMb = (finalTotalBytes / 1_000_000).toFixed(2);
+        setFileError(
+          lastInput,
+          `Combined images are ${totalMb} MB, exceeding the 3.4 MB upload budget. Please choose smaller images.`
+        );
+        lastInput.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "center" });
+        return;
+      }
+
+      // Restore before requestSubmit so a disabled submitter is not skipped or omitted from form data
+      restoreSubmitBtn();
+      form.dataset.uploadReady = "true";
+      if (typeof form.requestSubmit === "function") {
+        form.requestSubmit(submitter || undefined);
+      } else {
+        form.submit();
+      }
+      window.setTimeout(() => {
+        delete form.dataset.uploadReady;
+      }, 500);
+    } finally {
+      delete form.dataset.uploadCompressing;
+      restoreSubmitBtn();
     }
-    if (!allOk) {
-      if (firstBad) firstBad.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "center" });
-      return;
-    }
-    form.dataset.uploadReady = "true";
-    if (typeof form.requestSubmit === "function") {
-      form.requestSubmit(event.submitter || undefined);
-    } else {
-      form.submit();
-    }
-    window.setTimeout(() => {
-      delete form.dataset.uploadReady;
-    }, 500);
   });
 
   // Back button helper on branded error pages (CSP-safe)
@@ -826,6 +942,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const desktopHoverMQ = window.matchMedia("(min-width: 901px) and (hover: hover)");
   const dropdownItems = Array.from(document.querySelectorAll(".nav-dropdown-item"));
   const flyoutCache = new Map();
+  const flyoutAbortControllers = new WeakMap();
   let closeTimer = null;
   let switchTimer = null;
   let activeFlyoutItem = null;
@@ -856,27 +973,41 @@ document.addEventListener("DOMContentLoaded", () => {
     const cacheKey = division ? `${slug}:${division}` : slug;
     if (!division && flyout.dataset.loadedKey === cacheKey) return;
     if (flyoutCache.has(cacheKey)) {
+      const prevCtrl = flyoutAbortControllers.get(flyout);
+      if (prevCtrl) prevCtrl.abort();
+      delete flyout.dataset.loadingKey;
+      flyout.setAttribute("aria-busy", "false");
       injectFlyoutHtml(flyout, flyoutCache.get(cacheKey));
       flyout.dataset.loadedKey = cacheKey;
       return;
     }
     if (flyout.dataset.loadingKey === cacheKey) return;
+    const prevCtrl = flyoutAbortControllers.get(flyout);
+    if (prevCtrl) prevCtrl.abort();
+    const ctrl = new AbortController();
+    flyoutAbortControllers.set(flyout, ctrl);
     flyout.dataset.loadingKey = cacheKey;
     flyout.setAttribute("aria-busy", "true");
     flyout.innerHTML = '<p class="flyout-loading">Loading bracket…</p>';
     try {
       const divQ = division ? `?division=${encodeURIComponent(division)}` : "";
-      const resp = await fetch(`/partials/event/${encodeURIComponent(slug)}${divQ}`);
+      const resp = await fetch(`/partials/event/${encodeURIComponent(slug)}${divQ}`, {
+        signal: ctrl.signal,
+      });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const html = await resp.text();
+      if (ctrl.signal.aborted) return;
       flyoutCache.set(cacheKey, html);
       injectFlyoutHtml(flyout, html);
       flyout.dataset.loadedKey = cacheKey;
-    } catch {
+    } catch (err) {
+      if ((err && err.name === "AbortError") || ctrl.signal.aborted) return;
       renderInlineError(flyout, "Could not load bracket preview. Click the event to open it.");
     } finally {
-      delete flyout.dataset.loadingKey;
-      flyout.setAttribute("aria-busy", "false");
+      if (!ctrl.signal.aborted && flyoutAbortControllers.get(flyout) === ctrl) {
+        delete flyout.dataset.loadingKey;
+        flyout.setAttribute("aria-busy", "false");
+      }
     }
   }
 
@@ -949,7 +1080,17 @@ document.addEventListener("DOMContentLoaded", () => {
   const teamAbortControllers = new WeakMap();
 
   async function loadEventInPlace(slug, shouldScroll = true, division = "") {
-    if (!arenaStageContent) {
+    const isHomePage = Boolean(document.querySelector("[data-event-card]"));
+    const pathMatch = window.location.pathname.match(/^\/events\/([^/]+)\/?$/);
+    let currentSlug = "";
+    if (pathMatch) {
+      try {
+        currentSlug = decodeURIComponent(pathMatch[1]);
+      } catch {
+        currentSlug = pathMatch[1];
+      }
+    }
+    if (!arenaStageContent || (!isHomePage && slug !== currentSlug)) {
       const divQ = division ? `?division=${encodeURIComponent(division)}` : "";
       window.location.href = `/events/${encodeURIComponent(slug)}${divQ}`;
       return;

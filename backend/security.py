@@ -11,7 +11,7 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy.orm import Session
 
-from backend.config import IS_VERCEL, SECRET_KEY, TRUST_PROXY_HEADERS
+from backend.config import IS_VERCEL, SECRET_KEY, TRUST_PROXY_HEADERS, TRUSTED_PROXY_HOPS
 from backend.database import get_db
 from backend.models import AdminUser, PlayerAccount
 
@@ -131,8 +131,8 @@ def normalize_roll_no(value: str) -> str:
 
 
 def normalize_phone(value: str) -> str:
-    """Normalize an Indian or international phone string to digits (10-digit local for +91/0/091/0091)."""
-    digits = re.sub(r"\D+", "", value or "")
+    """Normalize an Indian or international phone string to ASCII digits (10-digit local for +91/0/091/0091)."""
+    digits = re.sub(r"[^0-9]+", "", value or "")
     if (
         (len(digits) == 14 and digits.startswith("0091"))
         or (len(digits) == 13 and digits.startswith("091"))
@@ -146,7 +146,7 @@ def normalize_phone(value: str) -> str:
 def is_valid_player_phone(raw_phone: str, clean_phone: str) -> bool:
     """Validate phone format, digit length (10-15), and reject trivial repeated/sequential numbers."""
     raw = (raw_phone or "").strip()
-    if not raw or not re.fullmatch(r"[\d\s+\-().]+", raw):
+    if not raw or not re.fullmatch(r"[0-9\s+\-().]+", raw):
         return False
     if not (10 <= len(clean_phone) <= 15):
         return False
@@ -165,7 +165,9 @@ def verify_csrf(session_data: dict | None, submitted_token: str | None) -> bool:
     if not session_data or not submitted_token:
         return False
     expected = str(session_data.get("csrf", ""))
-    return bool(expected) and hmac.compare_digest(expected, submitted_token.strip())
+    return bool(expected) and hmac.compare_digest(
+        expected.encode("utf-8"), submitted_token.strip().encode("utf-8")
+    )
 
 
 def slugify(value: str) -> str:
@@ -201,6 +203,15 @@ class SlidingWindowRateLimiter:
         if key in self._hits or len(self._hits) < self.max_keys:
             return
         self._prune_stale_buckets(cutoff)
+        if len(self._hits) >= self.max_keys:
+            for candidate_key in list(self._hits.keys()):
+                if len(self._hits) < self.max_keys:
+                    break
+                dq = self._hits[candidate_key]
+                while dq and dq[0] < cutoff:
+                    dq.popleft()
+                if len(dq) < self.max_requests:
+                    del self._hits[candidate_key]
         while len(self._hits) >= self.max_keys:
             self._hits.popitem(last=False)
 
@@ -239,6 +250,16 @@ class SlidingWindowRateLimiter:
             bucket.append(now)
             return True
 
+    def release_one(self, key: str) -> None:
+        """Refund the most recent recorded hit for key (e.g., after a successful login)."""
+        with self._lock:
+            bucket = self._hits.get(key)
+            if not bucket:
+                return
+            bucket.pop()
+            if not bucket:
+                del self._hits[key]
+
     def reset(self, key: str) -> None:
         with self._lock:
             self._hits.pop(key, None)
@@ -249,6 +270,8 @@ class SlidingWindowRateLimiter:
 
 
 login_rate_limiter = SlidingWindowRateLimiter(max_requests=12, window_seconds=300)
+ip_login_rate_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=300)
+registration_rate_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=300)
 account_login_rate_limiter = SlidingWindowRateLimiter(max_requests=15, window_seconds=300)
 pdf_rate_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=60)
 ai_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=300)
@@ -260,9 +283,10 @@ def get_client_ip(request: Request) -> str:
         if vercel_ip:
             return vercel_ip
     elif TRUST_PROXY_HEADERS:
-        xff_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-        if xff_ip:
-            return xff_ip
+        parts = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+        if parts:
+            idx = max(0, len(parts) - TRUSTED_PROXY_HOPS)
+            return parts[idx]
     return request.client.host if request.client else "unknown"
 
 
@@ -284,7 +308,9 @@ def _matches_session_password(data: dict, password_hash: str) -> bool:
     token_fp = data.get("pwd")
     if not token_fp or not password_hash:
         return False
-    return hmac.compare_digest(str(token_fp), password_fingerprint(password_hash))
+    return hmac.compare_digest(
+        str(token_fp).encode("utf-8"), password_fingerprint(password_hash).encode("utf-8")
+    )
 
 
 def _matches_session_version(data: dict, session_version: int) -> bool:
@@ -308,7 +334,10 @@ def get_current_admin(
         not admin
         or not _matches_session_password(data, admin.password_hash)
         or not _matches_session_version(data, admin.session_version)
-        or ("username" in data and not hmac.compare_digest(str(data["username"]), admin.username))
+        or (
+            "username" in data
+            and not hmac.compare_digest(str(data["username"]).encode("utf-8"), admin.username.encode("utf-8"))
+        )
     ):
         return None
     return admin

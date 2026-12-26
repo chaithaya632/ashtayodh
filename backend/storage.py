@@ -1,8 +1,8 @@
 import io
 import logging
 import re
+import struct
 import uuid
-import warnings
 from functools import lru_cache
 from pathlib import Path
 
@@ -118,19 +118,36 @@ def _validate_image_dimensions(width: int, height: int) -> None:
         )
 
 
+_ALLOWED_IMAGE_FORMATS = ("JPEG", "PNG", "WEBP")
+
+
+class _AnimatedImageError(ValueError):
+    pass
+
+
 def _process_image_bytes(raw_bytes: bytes, max_dim: tuple[int, int], webp_quality: int) -> bytes:
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", Image.DecompressionBombWarning)
-        with Image.open(io.BytesIO(raw_bytes)) as img:
-            _validate_image_dimensions(*img.size)
-            img.verify()
-        with Image.open(io.BytesIO(raw_bytes)) as img:
-            _validate_image_dimensions(*img.size)
-            normalized = ImageOps.exif_transpose(img).convert("RGB")
-            normalized.thumbnail(max_dim, Image.Resampling.LANCZOS)
-            out_buf = io.BytesIO()
-            normalized.save(out_buf, format="WEBP", quality=webp_quality, method=4)
-            return out_buf.getvalue()
+    with Image.open(io.BytesIO(raw_bytes), formats=_ALLOWED_IMAGE_FORMATS) as img:
+        if img.format not in _ALLOWED_IMAGE_FORMATS:
+            raise UnidentifiedImageError("Unsupported image format.")
+        if getattr(img, "n_frames", 1) > 1:
+            raise _AnimatedImageError("Animated images are not supported.")
+        _validate_image_dimensions(*img.size)
+        img.verify()
+    with Image.open(io.BytesIO(raw_bytes), formats=_ALLOWED_IMAGE_FORMATS) as img:
+        if img.format not in _ALLOWED_IMAGE_FORMATS:
+            raise UnidentifiedImageError("Unsupported image format.")
+        if getattr(img, "n_frames", 1) > 1:
+            raise _AnimatedImageError("Animated images are not supported.")
+        _validate_image_dimensions(*img.size)
+        transposed = ImageOps.exif_transpose(img)
+        has_alpha = transposed.mode in ("RGBA", "LA", "PA", "RGBa") or (
+            transposed.mode == "P" and "transparency" in transposed.info
+        )
+        normalized = transposed.convert("RGBA" if has_alpha else "RGB")
+        normalized.thumbnail(max_dim, Image.Resampling.LANCZOS)
+        out_buf = io.BytesIO()
+        normalized.save(out_buf, format="WEBP", quality=webp_quality, method=4)
+        return out_buf.getvalue()
 
 
 def _put_r2_object(key: str, body: bytes) -> None:
@@ -185,7 +202,22 @@ async def save_uploaded_image(upload: UploadFile, subdir: str = "general") -> st
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Image resolution is too large (max 8000x8000 px / 25 MP).",
         ) from exc
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
+    except _AnimatedImageError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Animated images are not supported. Please upload a static JPG, PNG, or WebP.",
+        ) from exc
+    except (
+        UnidentifiedImageError,
+        OSError,
+        ValueError,
+        SyntaxError,
+        EOFError,
+        TypeError,
+        OverflowError,
+        RuntimeError,
+        struct.error,
+    ) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or corrupted image file.",
@@ -200,7 +232,16 @@ async def save_uploaded_image(upload: UploadFile, subdir: str = "general") -> st
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Image storage is misconfigured. Please contact the administrator.",
             )
-        await anyio.to_thread.run_sync(_put_r2_object, key, clean_bytes)
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            await anyio.to_thread.run_sync(_put_r2_object, key, clean_bytes)
+        except (BotoCoreError, ClientError) as exc:
+            _logger.warning("R2 upload error for %s: %s", key, exc.__class__.__name__)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Could not store uploaded photo right now. Please try again.",
+            ) from exc
         return f"{R2_PUBLIC_URL}/{key}"
 
     if USE_SUPABASE_STORAGE:
@@ -211,19 +252,26 @@ async def save_uploaded_image(upload: UploadFile, subdir: str = "general") -> st
             "x-upsert": "true",
             "Cache-Control": "31536000",
         }
-        async with httpx.AsyncClient(timeout=20) as client:
-            if not _supabase_bucket_ready:
-                await _ensure_supabase_bucket(client)
-            resp = await client.post(object_url, headers=upload_headers, content=clean_bytes)
-            if resp.status_code == 404:
-                await _ensure_supabase_bucket(client, force=True)
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                if not _supabase_bucket_ready:
+                    await _ensure_supabase_bucket(client)
                 resp = await client.post(object_url, headers=upload_headers, content=clean_bytes)
-            if resp.status_code not in (200, 201):
-                _logger.warning("Supabase upload failed with HTTP %s for %s", resp.status_code, key)
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail="Could not store uploaded photo right now. Please try again.",
-                )
+                if resp.status_code == 404:
+                    await _ensure_supabase_bucket(client, force=True)
+                    resp = await client.post(object_url, headers=upload_headers, content=clean_bytes)
+                if resp.status_code not in (200, 201):
+                    _logger.warning("Supabase upload failed with HTTP %s for %s", resp.status_code, key)
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="Could not store uploaded photo right now. Please try again.",
+                    )
+        except httpx.HTTPError as exc:
+            _logger.warning("Supabase upload request error for %s: %s", key, exc.__class__.__name__)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Could not store uploaded photo right now. Please try again.",
+            ) from exc
         return f"{SUPABASE_URL}/storage/v1/object/public/{SUPABASE_STORAGE_BUCKET}/{key}"
 
     upload_root = UPLOAD_DIR.resolve()

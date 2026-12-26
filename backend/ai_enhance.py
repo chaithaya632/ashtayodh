@@ -92,7 +92,7 @@ async def _call_gemini(
                 _logger.warning("Gemini timeout on model %s", model)
                 continue
             except httpx.HTTPError as exc:
-                _logger.warning("Gemini HTTP error on model %s: %s", model, exc)
+                _logger.warning("Gemini HTTP error on model %s: %s", model, exc.__class__.__name__)
                 raise AIProviderError("Could not connect to Gemini AI service right now.") from exc
             if resp.status_code in (404, 429, 503):
                 last_detail = f"Model {model} returned HTTP {resp.status_code}"
@@ -102,17 +102,25 @@ async def _call_gemini(
                 _logger.warning("Gemini auth rejected with HTTP %s", resp.status_code)
                 raise AIProviderError("Configured Gemini API key was rejected.")
             if resp.status_code != 200:
-                _logger.warning("Gemini model %s returned HTTP %s: %s", model, resp.status_code, resp.text[:300])
+                _logger.warning("Gemini model %s returned HTTP %s", model, resp.status_code)
                 raise AIProviderError("Gemini AI service returned an error. Please try again.")
             try:
                 data = resp.json()
             except ValueError as exc:
                 _logger.warning("Gemini returned non-JSON body on model %s", model)
                 raise AIProviderError("AI service returned an invalid response.") from exc
-            candidates = data.get("candidates") or [] if isinstance(data, dict) else []
+            raw_candidates = data.get("candidates") if isinstance(data, dict) else None
+            candidates = raw_candidates if isinstance(raw_candidates, list) else []
             if candidates:
-                parts = (candidates[0].get("content") or {}).get("parts") or []
-                text_out = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+                first = candidates[0] if isinstance(candidates[0], dict) else {}
+                content = first.get("content") if isinstance(first.get("content"), dict) else {}
+                raw_parts = content.get("parts")
+                parts = raw_parts if isinstance(raw_parts, list) else []
+                text_out = "".join(
+                    p["text"]
+                    for p in parts
+                    if isinstance(p, dict) and isinstance(p.get("text"), str)
+                ).strip()
                 if text_out:
                     return text_out
             raise AIProviderError("AI returned an empty response. Please refine your draft and try again.")
@@ -139,18 +147,23 @@ async def _call_openai_compat(
         async with httpx.AsyncClient(timeout=12.0) as client:
             resp = await client.post(url, headers=headers, json=payload)
     except httpx.HTTPError as exc:
-        _logger.warning("OpenAI-compat HTTP error (%s): %s", model, exc)
+        _logger.warning("OpenAI-compat HTTP error (%s): %s", model, exc.__class__.__name__)
         raise AIProviderError("Could not connect to the AI service right now.") from exc
     if resp.status_code != 200:
-        _logger.warning("OpenAI-compat model %s returned HTTP %s: %s", model, resp.status_code, resp.text[:300])
+        _logger.warning("OpenAI-compat model %s returned HTTP %s", model, resp.status_code)
         raise AIProviderError("AI service returned an error. Please try again.")
     try:
         data = resp.json()
     except ValueError as exc:
         _logger.warning("OpenAI-compat model %s returned non-JSON response", model)
         raise AIProviderError("AI service returned an invalid response.") from exc
-    choices = data.get("choices") or [] if isinstance(data, dict) else []
-    text_out = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
+    raw_choices = data.get("choices") if isinstance(data, dict) else None
+    choices = raw_choices if isinstance(raw_choices, list) else []
+    text_out = ""
+    if choices and isinstance(choices[0], dict):
+        message = choices[0].get("message")
+        if isinstance(message, dict) and isinstance(message.get("content"), str):
+            text_out = message["content"].strip()
     if not text_out:
         raise AIProviderError("AI returned an empty response.")
     return text_out

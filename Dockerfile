@@ -7,8 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     APP_ENV=production
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt \
-    && pip install --no-cache-dir "psycopg[binary]>=3.2.0"
+RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 

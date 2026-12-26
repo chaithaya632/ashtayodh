@@ -1,4 +1,6 @@
 .venv/
+.vercel/
+.git/
 __pycache__/
 .pytest_cache/
 tests/
@@ -6,6 +8,8 @@ uploads/
 *.pyc
 *.zip
 *.db
+*.db-*
+*.sqlite*
 .dev_secret
 .env*
 !.env.example

@@ -2,7 +2,7 @@
 
 > **Intra Mural Tournament Portal** organized by **2023 AHS & MLS at NRI College of Medical Lab Technology** (Chinakakani, Guntur Dist., A.P.).
 
-- **Live Production Portal:** https://ashtayodh.vercel.app
+- **Live Production Portal:** https://ahsmlt.nrisprots.in
 - **Source Repository:** https://github.com/chaithaya632/ashtayodh
 
 ---
@@ -19,7 +19,7 @@
 - **Team Details, Ranked Standings & Player Small Profiles**
   - Every team card in the inline tree inspector and dedicated stats pages displays structured **Team Details**, head-to-head standings, uploaded team logos, and sorted squad rosters (`Captain → Vice-Captain → Players`) with WebP player profile avatars and downloadable **ReportLab PDF** stat sheets.
 - **Role-Separated Portals**
-  - **Players (`/player/register`, `/player/login`, `/player/dashboard`):** Gender-filtered two-step registration (Boys / Girls), mandatory WebP-sanitized photo upload, automatic random login password generation once drafted into a squad, and teammate roster dashboard.
+  - **Players (`/player/register`, `/player/login`, `/player/dashboard`):** Gender-filtered two-step registration (Boys / Girls), mandatory WebP-sanitized photo upload, normalized mobile number set as initial login password (with fallback random password if no phone is on file, changeable after login), and teammate roster dashboard.
   - **Admins (`/admin/login`, `/admin`):** Tab/notice CRUD with optional **AI Grammar & Formal Notice Polish** (plus Undo), hero slide management, public/private finance budget & expense ledger, two-step player-to-team drafting wizard, team logo/photo management, and bracket score updates.
 
 ---
@@ -46,7 +46,7 @@
 | **Web Framework** | FastAPI (`>=0.115.0`), Uvicorn (`>=0.32.0`), Jinja2 (`>=3.1.4`) |
 | **Database & ORM** | SQLAlchemy 2 (`>=2.0.36`), `psycopg` (`>=3.2.0`) — PostgreSQL (Supabase) in production, SQLite locally |
 | **Security & Auth** | `argon2-cffi` (Argon2 hashing), `itsdangerous` (`HttpOnly` signed session cookies + CSRF verification), CSP headers, sliding-window login/PDF rate limiters |
-| **Media & Documents** | `pillow` (EXIF transpose & WebP sanitization up to 5 MB), Supabase Storage / Cloudflare R2 (`boto3`) / local uploads, `reportlab` PDF reports |
+| **Media & Documents** | `pillow` (EXIF transpose & WebP sanitization; 7 MB client auto-optimization / 3.5 MB Vercel server limit), Supabase Storage / Cloudflare R2 (`boto3`) / local uploads, `reportlab` PDF reports |
 | **AI Copy Assistant** | `httpx` integration for Google Gemini, Groq, or OpenAI notice refinement |
 | **Testing & Hosting** | `pytest`, Vercel (`bom1` Mumbai region, connected to GitHub `main`) + `Dockerfile` / `render.yaml` |
 

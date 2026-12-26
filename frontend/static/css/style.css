@@ -670,7 +670,8 @@ h1, h2, h3, h4 {
     border-bottom: 1px solid rgba(254, 229, 199, 0.22);
     justify-content: space-between;
   }
-  .nav-item:hover > .nav-dropdown { position: static; width: 100%; border-radius: 0; border-left: none; border-right: none; }
+  .nav-item:hover > .nav-dropdown,
+  .nav-item:focus-within > .nav-dropdown { position: static; width: 100%; border-radius: 0; border-left: none; border-right: none; }
   .nav-tree-flyout { display: none !important; }
 }
 

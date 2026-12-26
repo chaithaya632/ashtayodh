@@ -17,6 +17,12 @@ IS_PRODUCTION = APP_ENV == "production"
 IS_HTTPS = IS_PRODUCTION or IS_VERCEL
 DISABLE_DOCS = IS_PRODUCTION or IS_VERCEL
 TRUST_PROXY_HEADERS = os.getenv("TRUST_PROXY_HEADERS", "").strip() == "1"
+_raw_proxy_hops = os.getenv("TRUSTED_PROXY_HOPS", "1").strip()
+TRUSTED_PROXY_HOPS = (
+    int(_raw_proxy_hops)
+    if _raw_proxy_hops.isascii() and _raw_proxy_hops.isdigit() and int(_raw_proxy_hops) >= 1
+    else 1
+)
 
 CANONICAL_BASE_URL = (
     os.getenv("CANONICAL_BASE_URL", "https://ahsmlt.nrisprots.in").strip().rstrip("/")

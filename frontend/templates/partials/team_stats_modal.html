@@ -78,7 +78,7 @@
       <tr {% if row.team.id == team.id %}class="is-current-row"{% endif %}>
         <td>{{ loop.index }}</td>
         <td>
-          <button type="button" class="bt-inline-link" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ row.team.id }}/stats" style="display:inline-flex; align-items:center; gap:5px;">
+          <button type="button" class="bt-inline-link" data-team-id="{{ row.team.id }}" data-team-stats-url="/partials/events/{{ event.slug }}/teams/{{ row.team.id }}/stats" style="display:inline-flex; align-items:center; gap:5px;">
             {% if row.team.logo_url %}<img src="{{ row.team.logo_url }}" alt="" class="team-logo-xs" width="18" height="18" decoding="async" loading="lazy" />{% endif %}
             <span>{{ row.team.name }}</span>
           </button>

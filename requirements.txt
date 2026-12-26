@@ -10,3 +10,4 @@ pillow>=11.0.0
 reportlab>=4.2.5
 boto3>=1.35.0
 httpx>=0.28.0
+anyio>=4.0.0

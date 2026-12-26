@@ -3,7 +3,7 @@ import logging
 import math
 import re
 from sqlalchemy import delete, inspect, select, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session, selectinload
 
 _logger = logging.getLogger(__name__)
@@ -1072,8 +1072,12 @@ APP_PUBLIC_TABLES: tuple[str, ...] = (
 )
 
 
-def enable_rls_on_tables(db_engine: Engine, table_names: list[str] | tuple[str, ...]) -> None:
-    """Enable PostgreSQL RLS one table per bounded transaction to prevent multi-table DDL deadlocks."""
+def enable_rls_on_tables(
+    db_engine: Engine,
+    table_names: list[str] | tuple[str, ...],
+    conn: Connection | None = None,
+) -> None:
+    """Enable PostgreSQL RLS one table per bounded transaction/savepoint to prevent multi-table DDL deadlocks."""
     if db_engine.url.drivername.startswith("sqlite") or not table_names:
         return
     allowed = set(APP_PUBLIC_TABLES)
@@ -1081,36 +1085,52 @@ def enable_rls_on_tables(db_engine: Engine, table_names: list[str] | tuple[str, 
         if tbl not in allowed:
             continue
         try:
-            with db_engine.begin() as conn:
-                conn.execute(text("SET LOCAL lock_timeout = '2000'"))
-                conn.execute(text(f"ALTER TABLE public.{tbl} ENABLE ROW LEVEL SECURITY"))
+            if conn is not None:
+                with conn.begin_nested():
+                    conn.execute(text("SET LOCAL lock_timeout = '2000'"))
+                    conn.execute(text(f"ALTER TABLE public.{tbl} ENABLE ROW LEVEL SECURITY"))
+            else:
+                with db_engine.begin() as tx:
+                    tx.execute(text("SET LOCAL lock_timeout = '2000'"))
+                    tx.execute(text(f"ALTER TABLE public.{tbl} ENABLE ROW LEVEL SECURITY"))
         except Exception as exc:
             _logger.warning("Could not enable RLS on public.%s: %s", tbl, exc)
 
 
-def ensure_schema_columns(db_engine: Engine) -> None:
+def ensure_schema_columns(db_engine: Engine, conn: Connection | None = None) -> None:
     """Safely add new columns, indexes, and enable PostgreSQL RLS on Supabase public tables."""
-    inspector = inspect(db_engine)
+    inspector = inspect(conn) if conn is not None else inspect(db_engine)
     tables = set(inspector.get_table_names())
     is_sqlite = db_engine.url.drivername.startswith("sqlite")
 
     def _add_col_if_missing(table: str, existing_cols: set[str], col: str, ddl: str) -> None:
         if col in existing_cols:
             return
-        with db_engine.begin() as conn:
+        if conn is not None:
             if not is_sqlite:
                 conn.execute(text("SET LOCAL lock_timeout = '2000'"))
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {ddl}"))
+        else:
+            with db_engine.begin() as tx:
+                if not is_sqlite:
+                    tx.execute(text("SET LOCAL lock_timeout = '2000'"))
+                tx.execute(text(f"ALTER TABLE {table} ADD COLUMN {ddl}"))
 
     def _create_index_if_missing(index_name: str, table: str, cols_sql: str, unique: bool = False) -> None:
         if table not in tables:
             return
         kind = "UNIQUE INDEX" if unique else "INDEX"
         try:
-            with db_engine.begin() as conn:
-                if not is_sqlite:
-                    conn.execute(text("SET LOCAL lock_timeout = '2000'"))
-                conn.execute(text(f"CREATE {kind} IF NOT EXISTS {index_name} ON {table} ({cols_sql})"))
+            if conn is not None:
+                with conn.begin_nested():
+                    if not is_sqlite:
+                        conn.execute(text("SET LOCAL lock_timeout = '2000'"))
+                    conn.execute(text(f"CREATE {kind} IF NOT EXISTS {index_name} ON {table} ({cols_sql})"))
+            else:
+                with db_engine.begin() as tx:
+                    if not is_sqlite:
+                        tx.execute(text("SET LOCAL lock_timeout = '2000'"))
+                    tx.execute(text(f"CREATE {kind} IF NOT EXISTS {index_name} ON {table} ({cols_sql})"))
         except Exception as exc:
             _logger.warning("Could not create index %s on %s: %s", index_name, table, exc)
 
@@ -1154,7 +1174,7 @@ def ensure_schema_columns(db_engine: Engine) -> None:
                 unique=True,
             )
 
-    enable_rls_on_tables(db_engine, [tbl for tbl in APP_PUBLIC_TABLES if tbl in tables])
+    enable_rls_on_tables(db_engine, [tbl for tbl in APP_PUBLIC_TABLES if tbl in tables], conn=conn)
 
 
 def ensure_player_password(account: PlayerAccount, force_regenerate: bool = False) -> str | None:
@@ -1202,6 +1222,7 @@ def set_player_team_role(
     reg: PlayerRegistration,
     team: Team | None,
     desired_role: str = "player",
+    sync_leadership: bool = True,
 ) -> str | None:
     """Assign a registered player to a team, enforce unique Captain/Vice-Captain, and issue password."""
     old_team = reg.team
@@ -1211,7 +1232,7 @@ def set_player_team_role(
         reg.team_id = None
         reg.team_role = "player"
         db.flush()
-        if old_team:
+        if sync_leadership and old_team:
             sync_team_leadership(db, old_team)
         return None
 
@@ -1230,9 +1251,10 @@ def set_player_team_role(
     reg.team_role = role
     issued_now = ensure_player_password(reg.account, force_regenerate=False)
     db.flush()
-    if old_team and old_team.id != team.id:
-        sync_team_leadership(db, old_team)
-    sync_team_leadership(db, team)
+    if sync_leadership:
+        if old_team and old_team.id != team.id:
+            sync_team_leadership(db, old_team)
+        sync_team_leadership(db, team)
     return issued_now
 
 

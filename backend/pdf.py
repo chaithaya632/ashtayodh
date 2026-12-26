@@ -13,6 +13,16 @@ from backend.models import Event, Team
 from backend.services import division_label, sort_team_players
 
 
+_MAX_PDF_CELL_CHARS = 1200
+
+
+def _pdf_cell_text(value: object, max_chars: int = _MAX_PDF_CELL_CHARS) -> str:
+    text = str(value if value is not None else "")
+    if len(text) > max_chars:
+        text = text[: max_chars - 1].rstrip() + "…"
+    return escape(text)
+
+
 def build_team_stats_pdf(
     event: Event,
     team: Team,
@@ -93,19 +103,19 @@ def build_team_stats_pdf(
         try:
             extra_dict = json.loads(st.extra_json)
             if isinstance(extra_dict, dict) and extra_dict:
-                extra_text = ", ".join(
-                    f"{escape(str(k))}: {escape(str(v))}" for k, v in extra_dict.items()
+                extra_text = _pdf_cell_text(
+                    ", ".join(f"{str(k)}: {str(v)}" for k, v in extra_dict.items())
                 )
         except json.JSONDecodeError:
             extra_text = "-"
 
     team_rows = [
         ["Field", "Value"],
-        ["Team Name", Paragraph(escape(team.name), cell_style)],
-        ["Category", Paragraph(escape(division_label(team.division)), cell_style)],
-        ["Captain", Paragraph(escape(team.captain or "-"), cell_style)],
-        ["Vice-Captain", Paragraph(escape(team.vice_captain or "-"), cell_style)],
-        ["Team Details", Paragraph(escape(team.details or "-"), cell_style)],
+        ["Team Name", Paragraph(_pdf_cell_text(team.name), cell_style)],
+        ["Category", Paragraph(_pdf_cell_text(division_label(team.division)), cell_style)],
+        ["Captain", Paragraph(_pdf_cell_text(team.captain or "-"), cell_style)],
+        ["Vice-Captain", Paragraph(_pdf_cell_text(team.vice_captain or "-"), cell_style)],
+        ["Team Details", Paragraph(_pdf_cell_text(team.details or "-"), cell_style)],
         ["Squad Players", str(len(team.players))],
         ["Matches Played", str(played)],
         ["Won", str(won)],
@@ -140,8 +150,8 @@ def build_team_stats_pdf(
         top_rows.append(
             [
                 str(idx),
-                Paragraph(escape(row_team.name), cell_style),
-                Paragraph(escape(row_team.captain or "-"), cell_style),
+                Paragraph(_pdf_cell_text(row_team.name), cell_style),
+                Paragraph(_pdf_cell_text(row_team.captain or "-"), cell_style),
                 str(entry["played"]),
                 str(entry["won"]),
                 str(entry["lost"]),
@@ -175,11 +185,11 @@ def build_team_stats_pdf(
         for p in sort_team_players(team.players):
             squad_rows.append(
                 [
-                    Paragraph(escape(p.roll_no), cell_style),
-                    Paragraph(escape(p.full_name), cell_style),
-                    Paragraph(escape(f"{p.year} • {p.department}"), cell_style),
-                    Paragraph(escape(role_labels.get(p.team_role, "Player")), cell_style),
-                    Paragraph(escape(p.player_spec), cell_style),
+                    Paragraph(_pdf_cell_text(p.roll_no), cell_style),
+                    Paragraph(_pdf_cell_text(p.full_name), cell_style),
+                    Paragraph(_pdf_cell_text(f"{p.year} • {p.department}"), cell_style),
+                    Paragraph(_pdf_cell_text(role_labels.get(p.team_role, "Player")), cell_style),
+                    Paragraph(_pdf_cell_text(p.player_spec), cell_style),
                 ]
             )
         t3 = Table(squad_rows, colWidths=[28 * mm, 42 * mm, 32 * mm, 24 * mm, 46 * mm])
